@@ -2,6 +2,7 @@
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/host_settings.h"
 #include "runtime/ps2_pad.h"
 
 #include <algorithm>
@@ -162,8 +163,71 @@ namespace
         ctx->pc = GPR_U32(ctx, 31);
     }
 
+    // How the world is laid out on the screen: angle of view, width, height, height of a point against its width, ...
+    // What is out of view is left out by the same numbers, so the sides of a wide picture are complete.
+    constexpr uint32_t kProjection = 0x342830;
+    constexpr float kNarrower = (4.0f / 3.0f) / (16.0f / 9.0f);
+    PS2Runtime::RecompiledFunction projection = nullptr;
+
+    void wideProjection(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        ctx->f[15] *= kNarrower;
+        static const bool log = std::getenv("PS2X_CONTROL_LOG") != nullptr;
+        static float width = 0.0f, height = 0.0f;
+        if (log && (width != ctx->f[13] || height != ctx->f[14]))
+            std::fprintf(stderr, "[wide] the game draws %.0f x %.0f\n", width = ctx->f[13], height = ctx->f[14]);
+        projection(rdram, ctx, runtime);
+    }
+
+    // Where a point of the world is on the screen, counted from the middle: for names, numbers of damage and the like.
+    // Those are drawn with the interface, which is made narrower.
+    template <int N>
+    struct ScreenPlace
+    {
+        static inline PS2Runtime::RecompiledFunction original = nullptr;
+        static inline uint32_t at = 0u; // the argument that names where the place goes
+        static inline bool whole = false;
+
+        static void call(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t to = GPR_U32(ctx, at), back = GPR_U32(ctx, 31);
+            original(rdram, ctx, runtime);
+            if (ctx->pc != back)
+                return;
+            const uint32_t bits = READ32(to);
+            if (whole)
+                WRITE32(to, static_cast<uint32_t>(static_cast<int32_t>(static_cast<float>(static_cast<int32_t>(bits)) / kNarrower)));
+            else
+            {
+                float x;
+                std::memcpy(&x, &bits, sizeof(x));
+                x /= kNarrower;
+                uint32_t moved;
+                std::memcpy(&moved, &x, sizeof(moved));
+                WRITE32(to, moved);
+            }
+        }
+
+        static void replace(PS2Runtime &runtime, uint32_t address, uint32_t argument, bool integers)
+        {
+            original = runtime.lookupFunction(address);
+            at = argument;
+            whole = integers;
+            (void)runtime.replaceFunction(address, call);
+        }
+    };
+
     void apply(PS2Runtime &runtime)
     {
+        if (HostSettings::Bool("widescreen", true))
+        {
+            projection = runtime.lookupFunction(kProjection);
+            (void)runtime.replaceFunction(kProjection, wideProjection);
+            ScreenPlace<0>::replace(runtime, 0x1BAAC0, 5u, true);
+            ScreenPlace<1>::replace(runtime, 0x23A1F0, 5u, true);
+            ScreenPlace<2>::replace(runtime, 0x2C5E70, 4u, false);
+            GS::SetWideScreen({kNarrower, 0x80u, 512.0f, 2147483647.0});
+        }
         PSPadBackend::setGameDeadZone(kDeadZone);
         // PS2X_OLD_CONTROL=1 keeps the game's own way, to compare.
         if (std::getenv("PS2X_OLD_CONTROL") == nullptr)

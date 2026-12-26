@@ -1293,17 +1293,33 @@ class MainForm : Form
 
     // ---- picture and sound
 
+    // Named after the screens they are made for. Inside, the game draws whole multiples of the PS2's 512 × 448 points,
+    // at least as many lines as the screen has.
+    static Choice[] Resolutions(Rectangle screen)
+    {
+        return new[] {
+            new Choice(Lang.T("scale.auto", screen.Width + " × " + screen.Height), "0"), new Choice("PS2 (512 × 448)", "1"), new Choice("HD", "2"),
+            new Choice("Full HD", "3"), new Choice("1440p", "4"), new Choice("4K", "5"), new Choice("4K+", "6") };
+    }
+
     void BuildPicturePage(Panel page)
     {
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         AddCheck(page, 28, 24, Lang.T("picture.fullscreen"), "fullscreen", false);
         AddCheck(page, 420, 24, Lang.T("picture.fps"), "show_fps", false);
-        AddCheck(page, 28, 58, Lang.T("picture.stretch"), "stretch", false);
-        AddCheck(page, 420, 58, Lang.T("picture.cutscenes"), "cutscenes_30fps", true);
-        page.Controls.Add(MakeLabel(Lang.T("picture.stretch.note"), 28, 88, 756, Dim));
+        AddCheck(page, 28, 58, Lang.T("picture.cutscenes"), "cutscenes_30fps", true);
+        AddChoice(page, 94, Lang.T("shape"), new[] {
+            new Choice(Lang.T("shape.wide"), "wide"), new Choice(Lang.T("shape.original"), "original"), new Choice(Lang.T("shape.stretch"), "stretch") },
+            delegate { return settings.Int("widescreen", 1) != 0 ? "wide" : settings.Int("stretch", 0) != 0 ? "stretch" : "original"; },
+            delegate(string value)
+            {
+                Store("widescreen", value == "wide" ? "1" : "0");
+                Store("stretch", value == "stretch" ? "1" : "0");
+            });
 
         AddChoice(page, 132, Lang.T("window.size"), new[] {
-            new Choice(Lang.T("window.auto"), ""), new Choice("960 × 720", "960x720"), new Choice("1280 × 960", "1280x960"),
+            new Choice(Lang.T("window.auto"), ""), new Choice("1280 × 720", "1280x720"), new Choice("1600 × 900", "1600x900"),
+            new Choice("1920 × 1080", "1920x1080"), new Choice("960 × 720", "960x720"), new Choice("1280 × 960", "1280x960"),
             new Choice("1440 × 1080", "1440x1080"), new Choice("1600 × 1200", "1600x1200") },
             delegate { string w = settings.Get("window_width"), h = settings.Get("window_height"); return w == null || h == null ? "" : w + "x" + h; },
             delegate(string value)
@@ -1312,11 +1328,8 @@ class MainForm : Form
                 Store("window_width", size.Length == 2 ? size[0] : null);
                 Store("window_height", size.Length == 2 ? size[1] : null);
             });
-        AddChoice(page, 180, Lang.T("scale"), new[] {
-            new Choice(Lang.T("scale.auto", screen.Width, screen.Height), "0"), new Choice(Lang.T("scale.1"), "1"), new Choice("2×", "2"),
-            new Choice(Lang.T("scale.for", 3, "1080p"), "3"), new Choice(Lang.T("scale.for", 4, "1440p"), "4"), new Choice(Lang.T("scale.for", 5, "4K"), "5"), new Choice("6×", "6") },
+        AddChoice(page, 180, Lang.T("scale"), Resolutions(screen),
             delegate { return settings.Int("resolution_scale", 0).ToString(); }, delegate(string value) { Store("resolution_scale", value); });
-        page.Controls.Add(MakeLabel(Lang.T("scale.note"), 270, 210, 514, Dim));
         AddChoice(page, 244, Lang.T("smooth"), new[] {
             new Choice(Lang.T("smooth.monitor"), "0"), new Choice("60 fps", "60"), new Choice(Lang.T("smooth.free"), "1000"),
             new Choice(Lang.T("smooth.30"), "off") },

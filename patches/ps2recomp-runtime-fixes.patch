@@ -1517,10 +1517,28 @@ index f7274a9..3cdb3ca 100644
      const GSRegisters *m_displayRegs = nullptr;
      uint64_t m_lastQueuedVSync = 0;
 diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-index 4c3f641..81358f1 100644
+index 4c3f641..407341d 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-@@ -130,6 +130,13 @@ public:
+@@ -99,6 +99,17 @@ struct GSDebugHistoryEntry
+ class GS
+ {
+ public:
++    // For games made to show more of the world on a wide screen: what is drawn flat over it (the interface) would come
++    // out stretched. It is drawn narrower, in the middle, and so are whole pictures without a world.
++    struct WideScreen
++    {
++        float narrower = 1.0f;       // 1 leaves everything as it is
++        uint32_t picture = 0u;       // where the game draws its picture before it is shown (frame buffer page)
++        float width = 0.0f;          // of that picture
++        double flatZ = 0.0;          // the depth given to everything of the interface
++    };
++    static void SetWideScreen(const WideScreen &wide);
++
+     GS();
+     ~GS() = default;
+ 
+@@ -130,6 +141,13 @@ public:
      void setDebugHistoryPaused(bool paused);
      bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
      void latchHostPresentationFrame();
@@ -1534,7 +1552,7 @@ index 4c3f641..81358f1 100644
      bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                            uint32_t &outWidth,
                                            uint32_t &outHeight,
-@@ -145,10 +152,15 @@ public:
+@@ -145,10 +163,15 @@ public:
  
      void refreshDisplaySnapshot();
  
@@ -1550,16 +1568,19 @@ index 4c3f641..81358f1 100644
      void snapshotVRAM();
      void writeRegisterUnlocked(uint8_t regAddr, uint64_t value);
      void writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi);
-@@ -215,6 +227,8 @@ private:
+@@ -215,6 +238,11 @@ private:
      GSVertex m_vtxQueue[kMaxVerts];
      int m_vtxCount = 0;
      int m_vtxIndex = 0;
 +    uint32_t m_gifPacket = 0;    // see GSPrimitiveBatch::packet
 +    uint32_t m_packetVertex = 0;
++    uint32_t m_worldDrawn = 0; // of the picture being drawn, for wide screens
++    bool m_worldBefore = false, m_flatPicture = false;
++    void keepFlatShape(GSPrimitiveBatch &batch);
  
      std::vector<uint8_t> m_displaySnapshot;
      std::mutex m_snapshotMutex;
-@@ -223,12 +237,15 @@ private:
+@@ -223,12 +251,15 @@ private:
      uint32_t m_preferredDisplayDestFbp = 0;
      bool m_hasPreferredDisplaySource = false;
      std::vector<uint8_t> m_hostPresentationFrame;
@@ -1916,10 +1937,10 @@ index 836a3ff..4818443 100644
  
 diff --git a/ps2xRuntime/include/runtime/gs/gs_vulkan_raster.h b/ps2xRuntime/include/runtime/gs/gs_vulkan_raster.h
 new file mode 100644
-index 0000000..7a663cb
+index 0000000..a3d844e
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/gs/gs_vulkan_raster.h
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,236 @@
 +#pragma once
 +
 +#include "runtime/gs/gs_types.h"
@@ -2052,6 +2073,9 @@ index 0000000..7a663cb
 +    // lines: samples down each pixel where fewer do than across, 0 for as many. outputHeight: rows the screen has
 +    // for the picture, 0 for outputScale of them.
 +    static void SetUpscaling(GSUpscaling kind, uint32_t outputScale, uint32_t lines = 0u, uint32_t outputHeight = 0u);
++    // For a picture shown wider than it is high: a renderer of a scale of across takes this many samples down each
++    // pixel, others in proportion. As many as across unless told. Before Create.
++    static void SetLines(uint32_t across, uint32_t down);
 +    // Whether Draw should be told where things were, and what is told about a whole picture.
 +    bool Upscales() const;
 +    void SetMoment(double seconds, bool unrelated);
@@ -5934,7 +5958,7 @@ index f42ccda..5b0ead7 100644
      // display conversion without holding the producer-side raster lock.
      thread_local std::vector<uint8_t> snapshot;
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 9281d5f..5f3438b 100644
+index 9281d5f..315913c 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 @@ -551,6 +551,12 @@ void GS::latchHostPresentationFrame()
@@ -6052,7 +6076,68 @@ index 9281d5f..5f3438b 100644
  
      PS2_IF_AGRESSIVE_LOGS({
          const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
-@@ -1529,6 +1603,7 @@ void GS::vertexKick(bool drawing)
+@@ -1525,10 +1599,68 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+     recordRegisterDebugEventUnlocked(regAddr, value);
+ }
+ 
++static GS::WideScreen s_wide;
++
++void GS::SetWideScreen(const WideScreen &wide)
++{
++    s_wide = wide;
++}
++
++void GS::keepFlatShape(GSPrimitiveBatch &batch)
++{
++    GSContext &context = batch.state.context;
++    if (context.frame.fbp != s_wide.picture)
++    {
++        // Copied to where it is shown: the picture is finished.
++        if (m_worldDrawn != 0u || m_flatPicture)
++            m_worldBefore = m_worldDrawn > 32u;
++        m_worldDrawn = 0u;
++        m_flatPicture = false;
++        return;
++    }
++    // The interface may be tested against the depth too, but lies in front of everything.
++    bool flat = true;
++    for (uint32_t i = 0; i < batch.vertexCount; ++i)
++        flat = flat && batch.vertices[i].z == s_wide.flatZ;
++    if (!flat && ((context.test >> 17) & 3u) > 1u)
++    {
++        ++m_worldDrawn;
++        return;
++    }
++    m_flatPicture = true;
++    const float left = static_cast<float>(context.xyoffset.ofx) / 16.0f, middle = left + s_wide.width * 0.5f;
++    if (m_worldDrawn > 32u || m_worldBefore)
++    {
++        if (!flat)
++            return; // glare, fog and the like belong to the world
++        float from = batch.vertices[0].x, to = from;
++        for (uint32_t i = 1; i < batch.vertexCount; ++i)
++        {
++            from = std::min(from, batch.vertices[i].x);
++            to = std::max(to, batch.vertices[i].x);
++        }
++        if (from <= left && to >= left + s_wide.width)
++            return; // across the whole picture: a fade, or bars
++    }
++    else if (!batch.state.prim.tme && batch.state.prim.type == GS_PRIM_SPRITE && batch.vertices[0].z == 0.0)
++        return; // empties the picture
++    for (uint32_t i = 0; i < batch.vertexCount; ++i)
++        batch.vertices[i].x = middle + (batch.vertices[i].x - middle) * s_wide.narrower;
++    const auto edge = [&](uint16_t &x)
++    {
++        x = static_cast<uint16_t>(std::max(0.0f, s_wide.width * 0.5f + (static_cast<float>(x) - s_wide.width * 0.5f) * s_wide.narrower + 0.5f));
++    };
++    if (context.scissor.x0 > 0u)
++        edge(context.scissor.x0);
++    if (static_cast<float>(context.scissor.x1) + 1.0f < s_wide.width)
++        edge(context.scissor.x1);
++}
++
+ void GS::vertexKick(bool drawing)
  {
      ++m_vtxCount;
      ++m_vtxIndex;
@@ -6060,7 +6145,16 @@ index 9281d5f..5f3438b 100644
  
      PS2_IF_AGRESSIVE_LOGS({
          const uint32_t debugIndex = s_debugGsVertexKickCount.fetch_add(1, std::memory_order_relaxed);
-@@ -1679,6 +1754,8 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
+@@ -1576,6 +1708,8 @@ void GS::vertexKick(bool drawing)
+     if (drawing && m_backend)
+     {
+         GSPrimitiveBatch batch = buildDrawBatch(needed);
++        if (s_wide.narrower != 1.0f)
++            keepFlatShape(batch);
+         updatePreferredDisplaySourceForDraw(batch);
+         m_backend->Submit(batch);
+         recordDrawDebugEventUnlocked(needed);
+@@ -1679,6 +1813,8 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
  {
      GSPrimitiveBatch batch{};
      batch.vertexCount = static_cast<uint8_t>(std::min(vertexCount, 3));
@@ -15540,10 +15634,10 @@ index 0000000..d8aee2d
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_vulkan_raster.cpp b/ps2xRuntime/src/lib/gs/gs_vulkan_raster.cpp
 new file mode 100644
-index 0000000..ef22494
+index 0000000..4def211
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_vulkan_raster.cpp
-@@ -0,0 +1,2204 @@
+@@ -0,0 +1,2221 @@
 +#include "runtime/gs/gs_vulkan_raster.h"
 +
 +#if defined(PS2X_ENABLE_VULKAN) && defined(_WIN32)
@@ -15582,6 +15676,13 @@ index 0000000..ef22494
 +    std::atomic<void *> windowArea{nullptr};
 +    std::atomic<GSUpscaling> wantedUpscaling{GSUpscaling::Off};
 +    std::atomic<uint32_t> wantedOutputScale{1u}, wantedLines{0u}, wantedOutputHeight{0u};
++    std::atomic<uint32_t> shapeAcross{1u}, shapeDown{1u};
++
++    uint32_t linesOf(uint32_t scale)
++    {
++        const uint32_t across = shapeAcross;
++        return std::max(1u, (scale * shapeDown + across / 2u) / across);
++    }
 +    constexpr uint32_t kVramBytes = 4u * 1024u * 1024u;
 +    constexpr uint32_t kPageBytes = 8192u;
 +    constexpr uint32_t kSlots = 6u;
@@ -16179,9 +16280,9 @@ index 0000000..ef22494
 +        constexpr VkBufferUsageFlags kCopy = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 +        VkPhysicalDeviceProperties properties{};
 +        vkGetPhysicalDeviceProperties(physical, &properties);
-+        while (scale > 1u && static_cast<uint64_t>(kVramBytes) * scale * scale > properties.limits.maxStorageBufferRange)
++        while (scale > 1u && static_cast<uint64_t>(kVramBytes) * scale * linesOf(scale) > properties.limits.maxStorageBufferRange)
 +            --scale;
-+        lines = upscaler && wantedLines != 0u ? std::min(wantedLines.load(), scale) : scale;
++        lines = upscaler && wantedLines != 0u ? std::min(wantedLines.load(), scale) : linesOf(scale);
 +        outputHeight = upscaler ? wantedOutputHeight.load() : 0u;
 +        if (!upscaler)
 +            outputScale = scale;
@@ -16579,8 +16680,10 @@ index 0000000..ef22494
 +    // Of the picture shown, for one of the PS2's.
 +    uint32_t shownRows(uint32_t height) const
 +    {
++        if (!upscaler)
++            return height * lines;
 +        const uint32_t all = height * outputScale;
-+        return outputHeight == 0u ? all : std::clamp(outputHeight, height * lines, all);
++        return outputHeight == 0u ? all : std::clamp(outputHeight, height * lines, std::max(all, height * lines));
 +    }
 +
 +    // From the colours, depths and motion in guides to the large picture in to.
@@ -17455,6 +17558,12 @@ index 0000000..ef22494
 +    wantedOutputScale = outputScale;
 +}
 +
++void GSVulkanRaster::SetLines(uint32_t across, uint32_t down)
++{
++    shapeAcross = std::max(1u, across);
++    shapeDown = std::max(1u, down);
++}
++
 +uint32_t GSVulkanRaster::BeginPicture(const Picture &picture) { return m->beginPicture(picture); }
 +
 +void GSVulkanRaster::WaitPicture(uint32_t number)
@@ -17729,6 +17838,8 @@ index 0000000..ef22494
 +void GSVulkanRaster::Readback(const GSBlockSet &, uint8_t *) {}
 +void GSVulkanRaster::Draw(const std::vector<GSPrimitiveBatch> &, const std::vector<Palette> &, const std::vector<int32_t> &, const Pages &, const Pages &, bool, const float *, const std::vector<Extra> *) {}
 +void GSVulkanRaster::SetUpscaling(GSUpscaling, uint32_t, uint32_t, uint32_t) {}
++
++void GSVulkanRaster::SetLines(uint32_t, uint32_t) {}
 +bool GSVulkanRaster::Upscales() const { return false; }
 +void GSVulkanRaster::SetMoment(double, bool) {}
 +uint32_t GSVulkanRaster::Scale() const { return 1u; }
@@ -20415,7 +20526,7 @@ index 8590f14..fb93647 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..4b4edcd 100644
+index e60e0ba..f35d82e 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -1,4 +1,8 @@
@@ -20642,7 +20753,7 @@ index e60e0ba..4b4edcd 100644
 +        if (!headless && !HostSettings::Find("window_height"))
 +        {
 +            const int monitor = GetCurrentMonitor();
-+            const int height = GetMonitorHeight(monitor) * 3 / 4, width = height * 4 / 3;
++            const int height = GetMonitorHeight(monitor) * 3 / 4, width = HostSettings::Bool("widescreen", true) ? height * 16 / 9 : height * 4 / 3;
 +            if (height > HOST_WINDOW_HEIGHT)
 +            {
 +                SetWindowSize(width, height);
@@ -20717,7 +20828,7 @@ index e60e0ba..4b4edcd 100644
  
      // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
      // drawing on the game thread.
-@@ -2477,6 +2548,70 @@ void PS2Runtime::run()
+@@ -2477,6 +2548,82 @@ void PS2Runtime::run()
          if (!asyncSetting || asyncSetting[0] != '0')
          {
              auto backend = std::make_unique<GSCpuBackend>();
@@ -20732,6 +20843,15 @@ index e60e0ba..4b4edcd 100644
 +                if (scale <= 0)
 +                    scale = (GetMonitorHeight(GetCurrentMonitor()) + DEFAULT_DISPLAY_HEIGHT - 1) / DEFAULT_DISPLAY_HEIGHT;
 +                scale = std::clamp(scale, 1, 8);
++                // Down the screen; across, a picture for a wide screen needs more of them.
++                const int down = scale;
++                const bool wide = HostSettings::Bool("widescreen", true);
++                if (wide)
++                {
++                    constexpr int kAcross[8] = {1, 3, 4, 5, 8, 9, 10, 12};
++                    scale = kAcross[down - 1];
++                    GSVulkanRaster::SetLines(static_cast<uint32_t>(scale), static_cast<uint32_t>(down));
++                }
 +                // The smooth picture is drawn on its own, so the game's own drawing can stay at the PS2's size.
 +                bool smooth = !compare && HostSettings::Bool("smooth", true);
 +                // upscaler=fsr or dlss draws fewer samples and has the rest filled in; upscaler_quality says how many fewer.
@@ -20748,9 +20868,12 @@ index e60e0ba..4b4edcd 100644
 +                    const int fewer = std::max(1, (scale + 1) / 2);
 +                    smoothScale = quality == "quality" || quality == "balanced" ? std::max(1, (scale * 2 + 2) / 3) : fewer;
 +                    keepScale = upscaler == "dlss"; // it cannot start again for another size
++                    const int fewerLines = std::max(1, (down + 1) / 2);
++                    const int lines = quality == "quality" ? std::max(1, (down * 2 + 2) / 3) : fewerLines;
 +                    GSVulkanRaster::SetUpscaling(upscaler == "fsr" ? GSUpscaling::Fsr : GSUpscaling::Dlss, static_cast<uint32_t>(scale),
-+                                                   quality == "balanced" ? static_cast<uint32_t>(fewer) : 0u, // as many across as for quality, fewer lines
-+                                                   HostSettings::Int("resolution_scale", 0) > 0 ? 0u : static_cast<uint32_t>(GetMonitorHeight(GetCurrentMonitor())));
++                                                   wide || quality == "balanced" ? static_cast<uint32_t>(lines) : 0u, // balanced: as many across as for quality, fewer lines
++                                                   HostSettings::Int("resolution_scale", 0) > 0 ? (wide ? static_cast<uint32_t>(down * DEFAULT_DISPLAY_HEIGHT) : 0u)
++                                                                                                  : static_cast<uint32_t>(GetMonitorHeight(GetCurrentMonitor())));
 +                }
 +                if (std::getenv("PS2X_COPY_PICTURES") == nullptr)
 +                {
@@ -20788,7 +20911,7 @@ index e60e0ba..4b4edcd 100644
              backend->SetAsync(true);
              backend->SetDisplayRegisters(&m_memory.gs());
              m_gs.setRasterBackend(std::move(backend));
-@@ -2504,6 +2639,9 @@ void PS2Runtime::run()
+@@ -2504,6 +2651,9 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -20798,7 +20921,7 @@ index e60e0ba..4b4edcd 100644
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
-@@ -2543,27 +2681,196 @@ void PS2Runtime::run()
+@@ -2543,27 +2693,197 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -20818,9 +20941,10 @@ index e60e0ba..4b4edcd 100644
 -        const float dstWidth = srcWidth * scale;
 -        const float dstHeight = srcHeight * scale;
 +        // The PS2 fills a 4:3 television whatever its frame buffer measures.
-+        static const bool stretch = HostSettings::Bool("stretch", false);
-+        const float dstWidth = stretch ? screenWidth : std::min(screenWidth, screenHeight * 4.0f / 3.0f);
-+        const float dstHeight = stretch ? screenHeight : dstWidth * 3.0f / 4.0f;
++        static const bool stretch = HostSettings::Bool("stretch", false), wide = HostSettings::Bool("widescreen", true);
++        const float shape = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
++        const float dstWidth = stretch ? screenWidth : std::min(screenWidth, screenHeight * shape);
++        const float dstHeight = stretch ? screenHeight : dstWidth / shape;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
              (screenWidth - dstWidth) * 0.5f,
@@ -21003,7 +21127,7 @@ index e60e0ba..4b4edcd 100644
  
          if (WindowShouldClose())
          {
-@@ -2585,6 +2892,7 @@ void PS2Runtime::run()
+@@ -2585,6 +2905,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);

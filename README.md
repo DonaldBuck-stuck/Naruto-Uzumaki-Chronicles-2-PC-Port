@@ -15,6 +15,7 @@ new runtime with a Vulkan renderer, smooth motion at the refresh rate of your mo
 - **Smooth motion.** The game computes 30 steps a second. The port matches the triangles of two steps and draws real pictures
   in between, up to your monitor's refresh rate. The speed of the game does not change.
 - **High resolution.** The PS2's graphics chip is reproduced in Vulkan compute shaders and drawn at up to your monitor's resolution.
+- **16:9.** The camera shows more at the sides. The original 4:3 is still there.
 - **DLSS and FSR** (optional) for graphics cards that cannot keep up.
 - **Gamepads and keyboard** with remapping. Running follows the analog stick and the camera smoothly.
 - **Save states** in ten slots, next to the game's own saves.
@@ -32,7 +33,7 @@ Playable, and still in development.
 | Not played yet | the rest of the story and the later missions |
 | Game version | European disc only. It has English, French, German, Italian and Spanish text, and English or Japanese voices |
 | System | 64-bit Windows, a graphics card with Vulkan |
-| Tested on | Windows 11, Ryzen 5 9600X, GeForce RTX 4070 SUPER: about 160–180 fps at 2560×1440 with DLSS |
+| Tested on | Windows 11, Ryzen 5 9600X, GeForce RTX 4070 SUPER: about 160–180 fps at 2560×1440 with DLSS<br>GeForce RTX 2060: around 100 fps |
 
 Known problems:
 
