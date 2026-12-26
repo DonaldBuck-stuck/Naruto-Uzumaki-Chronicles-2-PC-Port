@@ -679,6 +679,9 @@ class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(860, 640);
         Text = "Naruto: Uzumaki Chronicles 2";
+        using (Stream icon = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("icon"))
+            if (icon != null)
+                Icon = new Icon(icon);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         BackColor = Back;

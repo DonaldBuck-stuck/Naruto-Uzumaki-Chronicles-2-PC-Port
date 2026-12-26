@@ -29,11 +29,11 @@ if (-not $NoLauncher) {
     [IO.File]::WriteAllText("$PSScriptRoot\build\gameid.txt", [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hashes))).Replace('-', ''))
     # The texts of all languages go into the launcher; the game reads the same files.
     $resources = @(Get-ChildItem "$PSScriptRoot\launcher\lang\*.txt" | ForEach-Object { "/resource:$($_.FullName),lang.$($_.BaseName)" }) +
-        "/resource:$project,project.zip" + "/resource:$PSScriptRoot\build\gameid.txt,gameid" + "/resource:$PSScriptRoot\VERSION,version" + "/resource:$PSScriptRoot\launcher\repository.txt,repository"
+        "/resource:$project,project.zip" + "/resource:$PSScriptRoot\build\gameid.txt,gameid" + "/resource:$PSScriptRoot\VERSION,version" + "/resource:$PSScriptRoot\launcher\repository.txt,repository" + "/resource:$PSScriptRoot\port\icon.ico,icon"
     $exe = if ($Only) { $Only } else { New-Item -ItemType Directory -Force $out | Out-Null; "$out\Naruto UC2.exe" }
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /warn:4 /codepage:65001 `
         /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
-        /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll @resources "/out:$exe" "$PSScriptRoot\launcher\Launcher.cs" "$PSScriptRoot\launcher\Installer.cs"
+        /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll @resources "/win32icon:$PSScriptRoot\port\icon.ico" "/out:$exe" "$PSScriptRoot\launcher\Launcher.cs" "$PSScriptRoot\launcher\Installer.cs"
     if ($LASTEXITCODE -ne 0) { throw 'The launcher did not build.' }
     if ($Only) { return }
 }

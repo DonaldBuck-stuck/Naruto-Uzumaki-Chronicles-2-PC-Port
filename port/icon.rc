@@ -1,0 +1,2 @@
+// The window library takes the icon of this name for the window; Windows shows it for the file.
+GLFW_ICON ICON "icon.ico"

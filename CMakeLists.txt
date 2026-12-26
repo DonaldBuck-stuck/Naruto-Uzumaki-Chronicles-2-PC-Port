@@ -14,7 +14,7 @@ set(PS2X_ENABLE_RUNNER_UNITY_BUILD OFF CACHE BOOL "" FORCE)
 
 if(NOT MSVC)
     # The code reads the same memory as different types and lets numbers overflow, as Visual Studio allows.
-    add_compile_options(-fno-strict-aliasing -fwrapv -w)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fno-strict-aliasing;-fwrapv;-w>")
     add_compile_definitions(_WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000008) # the interfaces of Windows 10
 endif()
 
@@ -34,6 +34,9 @@ target_sources(ps2EntryRunner PRIVATE ${GAME_UNITS} "${GEN}/register_functions.c
 # Changes of this game's controls for PC.
 target_sources(ps2EntryRunner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_controls.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_controls.cpp" TARGET_DIRECTORY ps2EntryRunner PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+# The icon.
+target_sources(ps2EntryRunner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/icon.rc")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/port/icon.rc" TARGET_DIRECTORY ps2EntryRunner PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/port")
 # Programs of the VU1 processor translated ahead (tools/vu1gen).
 file(GLOB VU1_UNITS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/eu-vu1/vu1_*.cpp")
 target_sources(ps2EntryRunner PRIVATE ${VU1_UNITS})
