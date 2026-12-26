@@ -1,0 +1,3 @@
+# The patch must keep its bytes: some files of PS2Recomp have Windows line ends.
+*.patch -text
+*.ps1 text eol=crlf

@@ -1,0 +1,32 @@
+# Game data and code made from it: never commit
+/game/
+/generated/
+*.iso
+*.bin
+*.elf
+*.irx
+*.afs
+*.dig
+*.dsi
+SLES_*
+!/config/SLES_550.90.functions.csv
+!/config/SLES_550.90.toml
+SLUS_*
+*.sav
+
+# Downloads and builds
+/tools/PS2Recomp/
+/tools/glslang/
+/toolchain/
+/sdk/
+/build/
+/out/
+
+# Local working files
+/zaznamy/
+/test-run.ps1
+/config/output/
+/config/*.auto.toml
+/config/*.merged*
+/config/*.clean*
+/config/SLES_550.90.csv
