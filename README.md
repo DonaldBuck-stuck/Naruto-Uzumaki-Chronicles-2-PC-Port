@@ -37,7 +37,7 @@ Playable, and still in development.
 
 Known problems:
 
-- With many shadow clones on screen the picture can rarely stall for a fraction of a second.
+- With about ten shadow clones the game can slow down a little while other programs keep the processor busy.
 - Lip movement is slightly off in some dialogues.
 - Scenes with dialogue run at 30 fps on purpose, because in-between pictures tore there. This can be switched off.
 - The translations of the launcher were not checked by native speakers yet. Corrections are welcome: `launcher/lang`.
