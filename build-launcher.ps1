@@ -37,16 +37,36 @@ if (-not $NoLauncher) {
     if ($LASTEXITCODE -ne 0) { throw 'The launcher did not build.' }
     if ($Only) { return }
 }
+# Copies files over older ones. The launcher that runs the update holds SDL2.dll, and the game may be running:
+# such a file cannot be overwritten, only renamed. The launcher deletes the .old files at its next start.
+function Copy-Over([string[]]$from, [string]$to) {
+    foreach ($file in Get-ChildItem $from -File) {
+        $target = Join-Path $to $file.Name
+        try { Copy-Item $file.FullName $target -Force }
+        catch {
+            if (-not (Test-Path $target)) { throw }
+            $old = "$target.$([Guid]::NewGuid().ToString('N')).old"
+            Move-Item $target $old
+            try { Copy-Item $file.FullName $target -Force }
+            catch {
+                if (Test-Path $target) { Remove-Item $target -Force }
+                Move-Item $old $target
+                throw
+            }
+        }
+    }
+}
 New-Item -ItemType Directory -Force $bin | Out-Null
+Remove-Item "$bin\*.old" -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$bin\lang" | Out-Null
 Copy-Item "$PSScriptRoot\launcher\lang\*.txt" "$bin\lang" -Force
-Copy-Item "$release\ps2EntryRunner.exe", "$release\*.dll" $bin -Force
+Copy-Over "$release\ps2EntryRunner.exe", "$release\*.dll" $bin
 # Microsoft's libraries that another PC may not have; Microsoft allows shipping them with programs.
 # The portable compiler puts its own into the game.
 if (-not (Test-Path "$PSScriptRoot\toolchain\llvm")) {
     $crt = Get-ChildItem "$env:ProgramFiles*\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
     if (-not $crt) { throw 'The Visual C++ libraries (Redist) are missing.' }
-    Copy-Item "$($crt.FullName)\msvcp140.dll", "$($crt.FullName)\msvcp140_atomic_wait.dll", "$($crt.FullName)\vcruntime140.dll", "$($crt.FullName)\vcruntime140_1.dll" $bin -Force
+    Copy-Over "$($crt.FullName)\msvcp140.dll", "$($crt.FullName)\msvcp140_atomic_wait.dll", "$($crt.FullName)\vcruntime140.dll", "$($crt.FullName)\vcruntime140_1.dll" $bin
 }
 # FSR (AMD) and DLSS (NVIDIA): the makers' signed libraries with their licences. The game runs without them, only without upscaling.
 $fsr = Join-Path $PSScriptRoot 'sdk\fidelityfx'
@@ -54,12 +74,12 @@ $dlss = Join-Path $PSScriptRoot 'sdk\streamline'
 $licences = Join-Path $bin 'licenses'
 New-Item -ItemType Directory -Force $licences | Out-Null
 if (Test-Path "$fsr\PrebuiltSignedDLL\amd_fidelityfx_vk.dll") {
-    Copy-Item "$fsr\PrebuiltSignedDLL\amd_fidelityfx_vk.dll" $bin -Force
+    Copy-Over "$fsr\PrebuiltSignedDLL\amd_fidelityfx_vk.dll" $bin
     $notice = Get-Content "$fsr\ffx-api\include\ffx_api\ffx_api.h" -TotalCount 40 | Where-Object { $_ -match '^//' } | ForEach-Object { $_ -replace '^// ?', '' }
     [IO.File]::WriteAllLines("$licences\FidelityFX.txt", [string[]]$notice)
 }
 if (Test-Path "$dlss\bin\x64\sl.interposer.dll") {
-    Copy-Item "$dlss\bin\x64\sl.interposer.dll", "$dlss\bin\x64\sl.common.dll", "$dlss\bin\x64\sl.dlss.dll", "$dlss\bin\x64\nvngx_dlss.dll", "$dlss\bin\x64\NvLowLatencyVk.dll" $bin -Force
+    Copy-Over "$dlss\bin\x64\sl.interposer.dll", "$dlss\bin\x64\sl.common.dll", "$dlss\bin\x64\sl.dlss.dll", "$dlss\bin\x64\nvngx_dlss.dll", "$dlss\bin\x64\NvLowLatencyVk.dll" $bin
     Copy-Item "$dlss\bin\x64\reflex.license.txt" "$licences\Reflex.txt" -Force
     Copy-Item "$dlss\license.txt" "$licences\Streamline.txt" -Force
     Copy-Item "$dlss\bin\x64\nvngx_dlss.license.txt" "$licences\DLSS.txt" -Force

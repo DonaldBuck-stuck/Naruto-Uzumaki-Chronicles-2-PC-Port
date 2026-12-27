@@ -105,7 +105,18 @@ static class Installer
 
         string own = Assembly.GetExecutingAssembly().Location, target = Path.Combine(folder, Program);
         if (!own.Equals(target, StringComparison.OrdinalIgnoreCase))
-            File.Copy(own, target, true);
+        {
+            // A running launcher cannot be overwritten, only renamed; it deletes the .old file at its next start.
+            string old = target + ".old";
+            if (File.Exists(target))
+            {
+                File.Delete(old);
+                File.Move(target, old);
+            }
+            try { File.Copy(own, target, true); }
+            catch { if (File.Exists(old)) { File.Delete(target); File.Move(old, target); } throw; }
+            Release.Clean(target);
+        }
         File.WriteAllText(Path.Combine(folder, "bin", "gameid.txt"), GameId); // last: the installation is complete
     }
 
@@ -218,8 +229,10 @@ class Release
 
     public static void Clean(string program)
     {
-        try { File.Delete(program + ".old"); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        string bin = Path.Combine(Path.GetDirectoryName(program), "bin");
+        foreach (string old in (Directory.Exists(bin) ? Directory.GetFiles(bin, "*.old") : new string[0]).Concat(new[] { program + ".old" }))
+            try { File.Delete(old); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
     }
 }
