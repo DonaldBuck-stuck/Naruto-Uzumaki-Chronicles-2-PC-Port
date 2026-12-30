@@ -1111,10 +1111,10 @@ index 9c734d8..5566bce 100644
  
      std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..db323af 100644
+index 1d95b1f..9526175 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -384,20 +384,59 @@ add_library(ps2_runtime STATIC
+@@ -384,20 +384,62 @@ add_library(ps2_runtime STATIC
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -1135,9 +1135,12 @@ index 1d95b1f..db323af 100644
      src/lib/ps2_runtime.cpp
 +    src/lib/ps2_save_state.cpp
 +    src/lib/host_recycle.cpp
++    src/lib/host_crash.cpp
++    src/lib/host_test.cpp
 +    src/lib/menu_canvas.cpp
 +    src/lib/game_menu.cpp
 +    src/lib/game_menu_controls.cpp
++    src/lib/game_menu_test.cpp
      src/lib/ps2_vif1_interpreter.cpp
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
@@ -1148,7 +1151,7 @@ index 1d95b1f..db323af 100644
  
 +# The Vulkan headers come with GLFW inside raylib; vulkan-1.dll is loaded at run time.
 +if(MSVC)
-+    set_source_files_properties(src/lib/game_menu.cpp src/lib/game_menu_controls.cpp PROPERTIES COMPILE_OPTIONS "/utf-8") # dashes in the texts
++    set_source_files_properties(src/lib/game_menu.cpp src/lib/game_menu_controls.cpp src/lib/game_menu_test.cpp PROPERTIES COMPILE_OPTIONS "/utf-8") # dashes in the texts
 +endif()
 +if(WIN32 AND EXISTS "${raylib_SOURCE_DIR}/src/external/glfw/deps/glad/vulkan.h")
 +    set_source_files_properties(src/lib/gs/gs_vulkan_raster.cpp src/lib/gs/gs_vulkan_window.cpp PROPERTIES
@@ -1174,7 +1177,7 @@ index 1d95b1f..db323af 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -577,6 +616,10 @@ endif()
+@@ -577,6 +619,10 @@ endif()
  # Work around WinAPI vs raylib symbol clash for CloseWindow on x64
  if(MSVC)
      target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE")
@@ -2352,10 +2355,10 @@ index 0000000..3534701
 +}
 diff --git a/ps2xRuntime/include/runtime/gs/gs_window_pictures.h b/ps2xRuntime/include/runtime/gs/gs_window_pictures.h
 new file mode 100644
-index 0000000..e479daf
+index 0000000..b0b9e98
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/gs/gs_window_pictures.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +#pragma once
 +
 +#include <atomic>
@@ -2376,6 +2379,7 @@ index 0000000..e479daf
 +    // When the window shows pictures with Vulkan too: the renderer's own device and buffer, and no handle.
 +    std::shared_ptr<const struct GSVulkanShare> device;
 +    void *buffer = nullptr;
++    std::shared_ptr<void> owner; // the buffer stays as long as this does
 +};
 +
 +// The window's side: OpenGL reads such pictures without a copy through main memory. All from the window's thread.
@@ -2480,6 +2484,17 @@ index 0000000..e4392a9
 +        std::chrono::steady_clock::time_point m_start;
 +    };
 +}
+diff --git a/ps2xRuntime/include/runtime/host_crash.h b/ps2xRuntime/include/runtime/host_crash.h
+new file mode 100644
+index 0000000..cf197a3
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/host_crash.h
+@@ -0,0 +1,5 @@
++#pragma once
++
++// Should the program break down, the log says where: the kind of fault and the way there, as places in the files of the
++// program and its libraries. Called once at the start.
++void HostCrashLog();
 diff --git a/ps2xRuntime/include/runtime/host_gamepad.h b/ps2xRuntime/include/runtime/host_gamepad.h
 new file mode 100644
 index 0000000..95af735
@@ -2789,6 +2804,50 @@ index 0000000..35e4374
 +    unsigned Version();
 +}
 \ No newline at end of file
+diff --git a/ps2xRuntime/include/runtime/host_test.h b/ps2xRuntime/include/runtime/host_test.h
+new file mode 100644
+index 0000000..7dccaff
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/host_test.h
+@@ -0,0 +1,38 @@
++#pragma once
++
++#include <filesystem>
++#include <string>
++#include <vector>
++
++// Help for testing a game: jumping to its scenes, money. Only with "test_menu=1" in the settings; the menu over the game then
++// has a page for it, and saves lie apart from the player's own. The window's thread asks, the game's own changes answer.
++namespace HostTest
++{
++    struct Place
++    {
++        int chapter = 0, scene = 0;
++        bool operator==(const Place &other) const { return chapter == other.chapter && scene == other.scene; }
++    };
++
++    bool On();
++    // Where everything of the tests lies, in the folder of the game.
++    std::filesystem::path Folder();
++    // The memory card for the game in this folder. The first time the tests start with a copy of the player's saves.
++    std::filesystem::path Card(const std::filesystem::path &game);
++
++    // --- the game's side
++    void Offer(std::vector<Place> places); // once, at the start
++    void Now(Place place, int money, bool canJump);
++    bool TakeJump(Place &place);
++    bool TakeMoney(int &money);
++
++    // --- the window's side
++    const std::vector<Place> &Places();
++    Place Here();
++    int Money(); // or what it is about to be
++    bool CanJump();
++    void Jump(Place place);
++    void SetMoney(int money);
++    // How fast the game runs, as shown on the screen.
++    std::string &Speed();
++}
 diff --git a/ps2xRuntime/include/runtime/ps2_disc_file.h b/ps2xRuntime/include/runtime/ps2_disc_file.h
 new file mode 100644
 index 0000000..552d858
@@ -3045,10 +3104,10 @@ index 7755fe6..fb409db 100644
  #endif
 diff --git a/ps2xRuntime/include/runtime/ps2_save_state.h b/ps2xRuntime/include/runtime/ps2_save_state.h
 new file mode 100644
-index 0000000..278e323
+index 0000000..b349d40
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/ps2_save_state.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,98 @@
 +#pragma once
 +
 +#include "ps2x/iop/state_io.h"
@@ -3070,12 +3129,14 @@ index 0000000..278e323
 +{
 +public:
 +    static constexpr int kSlots = 10;
++    static constexpr int kReport = kSlots + 1; // not one of the player's
 +
 +    explicit SaveStates(PS2Runtime &runtime) : m_runtime(runtime) {}
 +    ~SaveStates();
 +
 +    // --- from the window's thread
 +    void Save(int slot); // slots count from 1
++    void Report(std::filesystem::path file); // saves there, for finding a fault
 +    void Load(int slot);
 +    void Delete(int slot); // to the recycle bin, at once
 +    // The game stands still while on.
@@ -3105,7 +3166,8 @@ index 0000000..278e323
 +    std::atomic<bool> m_hold{false};
 +    std::atomic<uint32_t> m_changes{0};
 +    std::atomic<int> m_writing{0}; // the slot being put on the disk
-+    std::mutex m_mutex;
++    mutable std::mutex m_mutex;
++    std::filesystem::path m_reportFile;
 +    int m_saveSlot = 0, m_loadSlot = 0; // 0: nothing asked for
 +    std::chrono::steady_clock::time_point m_askedAt{};
 +    std::string m_message;
@@ -4697,10 +4759,10 @@ index 401e53e..8eb2b50 100644
                                   ? runtime->guestHeapLimit()
 diff --git a/ps2xRuntime/src/lib/game_menu.cpp b/ps2xRuntime/src/lib/game_menu.cpp
 new file mode 100644
-index 0000000..d21b1ac
+index 0000000..4057809
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/game_menu.cpp
-@@ -0,0 +1,783 @@
+@@ -0,0 +1,826 @@
 +#include "game_menu.h"
 +
 +#include "game_menu_look.h"
@@ -4708,6 +4770,7 @@ index 0000000..d21b1ac
 +#include "runtime/host_keys.h"
 +#include "runtime/host_mouse.h"
 +#include "runtime/host_settings.h"
++#include "runtime/host_test.h"
 +#include "runtime/ps2_pad.h"
 +#include "runtime/ps2_save_state.h"
 +
@@ -4742,6 +4805,8 @@ index 0000000..d21b1ac
 +
 +    // Messages come in English; these texts replace their beginnings.
 +    const std::pair<const char *, const char *> kMessages[] = {
++        {"Reported, with the place in the game", "test.reported"},
++        {"Reported, but without the place in the game: ", "test.noplace"},
 +        {"Saved to slot ", "ingame.saved"},
 +        {"Loaded slot ", "ingame.loaded"},
 +        {"Deleted slot ", "ingame.deleted"},
@@ -4863,6 +4928,11 @@ index 0000000..d21b1ac
 +
 +GameMenu::GameMenu(SaveStates &states) : m_states(states), m_texts(readTexts(language()))
 +{
++    if (HostTest::On())
++    {
++        LoadMarks();
++        Message(Say("test.on", "Testing: your own saves are left alone"));
++    }
 +}
 +
 +GameMenu::~GameMenu()
@@ -4923,8 +4993,10 @@ index 0000000..d21b1ac
 +
 +void GameMenu::Turn(Page page)
 +{
++    if (page == Page::Test && m_marks.size() != HostTest::Places().size())
++        LoadMarks();
 +    m_page = page;
-+    m_focus = page == Page::Controls ? kFirstCell : 0;
++    m_focus = page == Page::Controls ? static_cast<int>(kFirstCell) : page == Page::Test ? static_cast<int>(kTabTest) : 0;
 +    m_player = HostKeys::owner();
 +    m_sliding = 0;
 +    m_stale = true;
@@ -4977,6 +5049,9 @@ index 0000000..d21b1ac
 +        break;
 +    case Answer::Save:
 +        Save(m_current);
++        break;
++    case Answer::Report:
++        MakeReport(window);
 +        break;
 +    default:
 +        break;
@@ -5095,6 +5170,11 @@ index 0000000..d21b1ac
 +    }
 +
 +    const bool save = Chosen(PSPadBackend::kSaveState), load = Chosen(PSPadBackend::kLoadState), list = Chosen(PSPadBackend::kListStates), settings = Chosen(PSPadBackend::kSettings);
++    if (HostTest::On() && IsKeyPressed(KEY_F9) && !PSPadBackend::isStateKey(KEY_F9) && m_ask == Ask::None)
++    {
++        StartReport();
++        return;
++    }
 +    if (!m_open)
 +    {
 +        const unsigned held = HostGamepad::Read(0).buttons | HostGamepad::Read(1).buttons;
@@ -5142,12 +5222,15 @@ index 0000000..d21b1ac
 +    }
 +    if (input.nextPage || input.previousPage)
 +    {
-+        Turn(m_page == Page::States ? Page::Controls : Page::States); // there are two
++        const int pages = HostTest::On() ? 3 : 2;
++        Turn(static_cast<Page>((static_cast<int>(m_page) + (input.nextPage ? 1 : pages - 1)) % pages));
 +        return;
 +    }
 +    if (input.click)
 +    {
-+        const std::vector<Item> header{{kTabStates, kTabStatesPlace}, {kTabControls, kTabControlsPlace}, {kLeave, kLeavePlace}};
++        std::vector<Item> header{{kTabStates, kTabStatesPlace}, {kTabControls, kTabControlsPlace}, {kLeave, kLeavePlace}};
++        if (HostTest::On())
++            header.push_back({kTabTest, kTabTestPlace});
 +        if (const int pointed = Pointed(header, input); pointed != 0)
 +        {
 +            Activate(pointed);
@@ -5161,6 +5244,8 @@ index 0000000..d21b1ac
 +    }
 +    if (m_page == Page::Controls)
 +        UpdateControls(input);
++    else if (m_page == Page::Test)
++        UpdateTest(input);
 +    else
 +        UpdateStates(input);
 +}
@@ -5170,7 +5255,7 @@ index 0000000..d21b1ac
 +void GameMenu::Begin(Ask ask)
 +{
 +    m_ask = ask;
-+    m_answer = ask == Ask::Slot ? 0 : 1; // "no" and "cancel"
++    m_answer = ask == Ask::Slot || ask == Ask::Scene || ask == Ask::Money ? 0 : 1; // "no" and "cancel"
 +    m_stale = true;
 +}
 +
@@ -5185,6 +5270,10 @@ index 0000000..d21b1ac
 +    case Ask::Key:
 +    case Ask::Button:
 +        return {Say("ask.unused", "Not used"), Say("cancel", "Cancel")};
++    case Ask::Scene:
++        return {Say("test.go", "Go there"), Say("test.good", "Fine"), Say("test.bad", "Fault"), Say("ingame.do.back", "Back")};
++    case Ask::Money:
++        return {Say("test.set", "Set"), Say("cancel", "Cancel")};
 +    default:
 +        return {};
 +    }
@@ -5214,6 +5303,8 @@ index 0000000..d21b1ac
 +        Answered(pointed);
 +        return;
 +    }
++    if (m_ask == Ask::Money)
++        TypeMoney();
 +    if (m_ask == Ask::Key)
 +    {
 +        // Whatever is pressed is the answer, Esc and Enter too; only the gamepad chooses among the buttons here.
@@ -5291,6 +5382,10 @@ index 0000000..d21b1ac
 +            HostKeys::setButton(m_player, kRows[m_askRow].name, 0);
 +        m_unsaved = true;
 +        SaveSettings();
++        break;
++    case Ask::Scene:
++    case Ask::Money:
++        AnsweredTest(asked, answer);
 +        break;
 +    default:
 +        break;
@@ -5410,12 +5505,17 @@ index 0000000..d21b1ac
 +    const Rectangle all{0.0f, 0.0f, kWidth, kHeight};
 +    m_canvas.Fill(all, kPanel);
 +    m_canvas.Frame(all, 3.0f, kEdge);
-+    const bool controls = m_page == Page::Controls;
-+    Button(kTabStatesPlace, Say("ingame.title", "Save states"), 30.0f, !controls, controls && m_focus == kTabStates);
-+    Button(kTabControlsPlace, Say("tab.controls", "Controls"), 30.0f, controls, controls && m_focus == kTabControls);
-+    Button(kLeavePlace, Say("ingame.leave", "Back to the game"), 26.0f, false, controls && m_focus == kLeave);
-+    if (controls)
++    // The page of states has no item chosen, its numbers are those of slots.
++    const auto chosen = [this](int id) { return m_page != Page::States && m_focus == id; };
++    Button(kTabStatesPlace, Say("ingame.title", "Save states"), 30.0f, m_page == Page::States, chosen(kTabStates));
++    Button(kTabControlsPlace, Say("tab.controls", "Controls"), 30.0f, m_page == Page::Controls, chosen(kTabControls));
++    if (HostTest::On())
++        Button(kTabTestPlace, Say("tab.test", "Test"), 30.0f, m_page == Page::Test, chosen(kTabTest));
++    Button(kLeavePlace, Say("ingame.leave", "Back to the game"), 26.0f, false, chosen(kLeave));
++    if (m_page == Page::Controls)
 +        PaintControls();
++    else if (m_page == Page::Test)
++        PaintTest();
 +    else
 +        PaintStates();
 +    if (m_ask != Ask::None)
@@ -5438,6 +5538,11 @@ index 0000000..d21b1ac
 +    {
 +        title = Say("ingame.askdelete", "Delete slot {0}?", m_current);
 +        line = Say("ingame.bin", "It goes to the recycle bin.");
++    }
++    else if (m_ask == Ask::Scene || m_ask == Ask::Money)
++    {
++        title = TestTitle();
++        line = TestLine();
 +    }
 +    else
 +    {
@@ -5486,10 +5591,10 @@ index 0000000..d21b1ac
 +}
 diff --git a/ps2xRuntime/src/lib/game_menu.h b/ps2xRuntime/src/lib/game_menu.h
 new file mode 100644
-index 0000000..b4c18d8
+index 0000000..2e48f54
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/game_menu.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,175 @@
 +#pragma once
 +
 +#include "menu_canvas.h"
@@ -5528,12 +5633,20 @@ index 0000000..b4c18d8
 +    {
 +        States,
 +        Controls,
++        Test,
++    };
++    enum class Mark : uint8_t
++    {
++        None,
++        Good,
++        Bad,
 +    };
 +    enum class Answer : uint8_t
 +    {
 +        None,
 +        Open,
 +        Save,
++        Report,
 +    };
 +    enum class Ask : uint8_t
 +    {
@@ -5542,6 +5655,8 @@ index 0000000..b4c18d8
 +        Delete, // whether to delete it
 +        Key,    // for a key or a mouse button
 +        Button, // for a button of the gamepad
++        Scene,  // what to do with a scene
++        Money,  // for an amount
 +    };
 +    // What the players do with the menu now, whichever device it comes from.
 +    struct Input
@@ -5603,6 +5718,21 @@ index 0000000..b4c18d8
 +    [[nodiscard]] std::string RowName(int row) const;
 +    [[nodiscard]] bool RowShown(int row) const;
 +
++    // --- testing
++    void UpdateTest(const Input &input);
++    void PaintTest();
++    [[nodiscard]] std::vector<Item> TestItems() const;
++    void ActivateTest(int id);
++    void AnsweredTest(Ask asked, int answer);
++    [[nodiscard]] std::string TestTitle() const;
++    [[nodiscard]] std::string TestLine() const;
++    void TypeMoney();
++    void LoadMarks();
++    void MarkScene(int index, Mark mark, bool again);
++    void JumpTo(int index);
++    void StartReport();
++    void MakeReport(const Image &window);
++
 +    [[nodiscard]] std::string Say(const char *name, const char *english) const;
 +    [[nodiscard]] std::string Say(const char *name, const char *english, int number) const; // in the place of {0}
 +
@@ -5618,6 +5748,9 @@ index 0000000..b4c18d8
 +    int m_sliding = 0;              // the slider the mouse holds
 +    bool m_unsaved = false;         // settings
 +    std::string m_padsWere;         // names and buttons, as painted
++    std::vector<Mark> m_marks;      // of the scenes, in their order
++    int m_scene = 0;                // the one asked about
++    std::string m_typed;            // an amount
 +    int m_current = 1; // F5 and F6 go here
 +    bool m_open = false;
 +    bool m_wantsPicture = false;
@@ -5639,10 +5772,10 @@ index 0000000..b4c18d8
 +};
 diff --git a/ps2xRuntime/src/lib/game_menu_controls.cpp b/ps2xRuntime/src/lib/game_menu_controls.cpp
 new file mode 100644
-index 0000000..277ae51
+index 0000000..88ce8b9
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/game_menu_controls.cpp
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,410 @@
 +// The page of controls: who plays with what, the keys and buttons, the mouse and the sticks. It writes the same settings as
 +// the launcher, and they apply at once.
 +#include "game_menu.h"
@@ -5651,6 +5784,7 @@ index 0000000..277ae51
 +#include "runtime/host_gamepad.h"
 +#include "runtime/host_keys.h"
 +#include "runtime/host_settings.h"
++#include "runtime/host_test.h"
 +
 +#include <algorithm>
 +#include <cmath>
@@ -5782,6 +5916,8 @@ index 0000000..277ae51
 +std::vector<GameMenu::Item> GameMenu::ControlItems() const
 +{
 +    std::vector<Item> items{{kTabStates, kTabStatesPlace}, {kTabControls, kTabControlsPlace}, {kLeave, kLeavePlace}};
++    if (HostTest::On())
++        items.push_back({kTabTest, kTabTestPlace});
 +    int card = 0;
 +    for (int player = 0; player < 2; ++player)
 +        items.push_back({kKeyboardTo + player, cardButton(card, player)});
@@ -5882,8 +6018,8 @@ index 0000000..277ae51
 +void GameMenu::Activate(int id)
 +{
 +    m_stale = true;
-+    if (id == kTabStates || id == kTabControls)
-+        Turn(id == kTabStates ? Page::States : Page::Controls);
++    if (id == kTabStates || id == kTabControls || id == kTabTest)
++        Turn(id == kTabStates ? Page::States : id == kTabControls ? Page::Controls : Page::Test);
 +    else if (id == kLeave)
 +        Close();
 +    else if (id == kKeyboardTo || id == kKeyboardTo + 1)
@@ -6052,10 +6188,10 @@ index 0000000..277ae51
 +}
 diff --git a/ps2xRuntime/src/lib/game_menu_look.h b/ps2xRuntime/src/lib/game_menu_look.h
 new file mode 100644
-index 0000000..729ce1b
+index 0000000..319270f
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/game_menu_look.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +#pragma once
 +
 +#include "raylib.h"
@@ -6065,13 +6201,14 @@ index 0000000..729ce1b
 +{
 +    constexpr Color kPanel{18, 20, 28, 255}, kEdge{235, 130, 30, 255}, kText{240, 240, 240, 255}, kDim{150, 155, 165, 255}, kOnEdge{20, 14, 6, 255}, kCell{44, 48, 62, 255};
 +    constexpr float kWidth = 1360.0f, kHeight = 760.0f, kLeft = 36.0f;
-+    constexpr Rectangle kTabStatesPlace{36.0f, 20.0f, 290.0f, 52.0f}, kTabControlsPlace{338.0f, 20.0f, 290.0f, 52.0f}, kLeavePlace{1064.0f, 20.0f, 260.0f, 52.0f};
++    constexpr Rectangle kTabStatesPlace{36.0f, 20.0f, 290.0f, 52.0f}, kTabControlsPlace{338.0f, 20.0f, 290.0f, 52.0f}, kTabTestPlace{640.0f, 20.0f, 180.0f, 52.0f}, kLeavePlace{1064.0f, 20.0f, 260.0f, 52.0f};
 +
 +    enum : int
 +    {
 +        kTabStates = 1,
 +        kTabControls,
 +        kLeave,
++        kTabTest,
 +        kKeyboardTo = 10, // and the player
 +        kPadTo = 12,      // and twice whose it is, and the player
 +        kPlayerTab = 20,  // and the player
@@ -6122,6 +6259,357 @@ index 0000000..729ce1b
 +        {"right", "key.right", "Right arrow", 0, true, false},
 +    };
 +    constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0])), kRowsInHalf = 16;
++}
+diff --git a/ps2xRuntime/src/lib/game_menu_test.cpp b/ps2xRuntime/src/lib/game_menu_test.cpp
+new file mode 100644
+index 0000000..48f03aa
+--- /dev/null
++++ b/ps2xRuntime/src/lib/game_menu_test.cpp
+@@ -0,0 +1,345 @@
++// The page for testing, only with "test_menu=1" in the settings: every scene of the game with what the player thinks of it,
++// jumping there, money, and reports of faults with all that is needed to see them again.
++#include "game_menu.h"
++
++#include "game_menu_look.h"
++#include "runtime/host_settings.h"
++#include "runtime/host_test.h"
++#include "runtime/ps2_pad.h"
++#include "runtime/ps2_save_state.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <ctime>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <system_error>
++#include <utility>
++
++using namespace menu_look;
++
++namespace
++{
++    enum : int
++    {
++        kGood = 500,
++        kBad,
++        kNext,
++        kReport,
++        kAmount,
++        kNoMoney,
++        kSomeMoney,
++        kMoreMoney,
++        kMuchMoney,
++        kFirstScene = 1000,
++    };
++    constexpr int kMostMoney = 999999, kInLine = 16;
++    constexpr float kFirstLine = 88.0f, kSecondLine = 138.0f, kTall = 40.0f, kGridTop = 194.0f, kStepX = (kWidth - 2.0f * kLeft) / kInLine, kStepY = 32.5f;
++    constexpr Color kGoodColor{44, 128, 66, 255}, kBadColor{170, 44, 44, 255};
++
++    Rectangle scenePlace(int index)
++    {
++        return {kLeft + static_cast<float>(index % kInLine) * kStepX, kGridTop + static_cast<float>(index / kInLine) * kStepY, kStepX - 5.0f, kStepY - 4.5f};
++    }
++
++    std::string nameOf(HostTest::Place place)
++    {
++        return std::to_string(place.chapter) + "/" + std::to_string(place.scene);
++    }
++
++    int indexOf(HostTest::Place place)
++    {
++        const auto &places = HostTest::Places();
++        const auto found = std::find(places.begin(), places.end(), place);
++        return found == places.end() ? -1 : static_cast<int>(found - places.begin());
++    }
++
++    std::string spaced(int number)
++    {
++        std::string text = std::to_string(number);
++        for (int at = static_cast<int>(text.size()) - 3; at > 0; at -= 3)
++            text.insert(static_cast<size_t>(at), " ");
++        return text;
++    }
++
++    std::string timeNow(const char *form)
++    {
++        const std::time_t when = std::time(nullptr);
++        std::tm local{};
++#if defined(_WIN32)
++        localtime_s(&local, &when);
++#else
++        localtime_r(&when, &local);
++#endif
++        char text[40];
++        std::strftime(text, sizeof(text), form, &local);
++        return text;
++    }
++
++    std::filesystem::path programFolder()
++    {
++        const std::string folder = GetApplicationDirectory();
++        return std::filesystem::path(std::u8string(folder.begin(), folder.end()));
++    }
++}
++
++// ---------------------------------------------------------------- what the player thinks of the scenes
++
++void GameMenu::LoadMarks()
++{
++    m_marks.assign(HostTest::Places().size(), Mark::None);
++    std::ifstream file(HostTest::Folder() / "scenes.txt");
++    std::string mark;
++    HostTest::Place place;
++    for (char slash = 0; file >> place.chapter >> slash >> place.scene >> mark;)
++        if (const int index = indexOf(place); index >= 0)
++            m_marks[static_cast<size_t>(index)] = mark == "ok" ? Mark::Good : Mark::Bad;
++}
++
++// The same mark a second time takes it away, unless it comes with a report.
++void GameMenu::MarkScene(int index, Mark mark, bool again)
++{
++    if (index < 0 || index >= static_cast<int>(m_marks.size()))
++        return;
++    Mark &now = m_marks[static_cast<size_t>(index)];
++    now = now == mark && again ? Mark::None : mark;
++    m_stale = true;
++    std::error_code error;
++    std::filesystem::create_directories(HostTest::Folder(), error);
++    std::ofstream file(HostTest::Folder() / "scenes.txt", std::ios::trunc);
++    for (size_t i = 0; i < m_marks.size(); ++i)
++        if (m_marks[i] != Mark::None)
++            file << nameOf(HostTest::Places()[i]) << (m_marks[i] == Mark::Good ? " ok\n" : " bad\n");
++    file.close();
++    if (!file)
++        Message(Say("ingame.notwritten", "Not saved: the file could not be written"));
++}
++
++void GameMenu::JumpTo(int index)
++{
++    if (index < 0 || index >= static_cast<int>(m_marks.size()))
++        return;
++    if (!HostTest::CanJump())
++    {
++        Message(Say("test.notyet", "Not from here. Load a save state or start a game first."));
++        return;
++    }
++    HostTest::Jump(HostTest::Places()[static_cast<size_t>(index)]);
++    Close();
++}
++
++// ---------------------------------------------------------------- reports
++
++void GameMenu::StartReport()
++{
++    m_afterPicture = Answer::Report;
++    m_wantsPicture = true;
++}
++
++// A folder with the picture, the state to load, and what the program knows.
++void GameMenu::MakeReport(const Image &window)
++{
++    const HostTest::Place here = HostTest::Here();
++    const std::filesystem::path folder = HostTest::Folder() / "reports" /
++                                         (timeNow("%Y-%m-%d_%H-%M-%S") + "_scene_" + std::to_string(here.chapter) + "-" + std::to_string(here.scene));
++    std::error_code error;
++    std::filesystem::create_directories(folder, error);
++    std::ofstream text(folder / "report.txt", std::ios::trunc);
++    text << "time: " << timeNow("%Y-%m-%d %H:%M:%S") << "\nscene: " << nameOf(here) << "\nmoney: " << HostTest::Money() << "\nspeed: " << HostTest::Speed()
++         << "\nwindow: " << GetScreenWidth() << "x" << GetScreenHeight() << "\nmenu open: " << (m_open ? "yes" : "no") << "\n";
++    text.close();
++    if (!text)
++    {
++        Message(Say("ingame.notwritten", "Not saved: the file could not be written"));
++        return;
++    }
++    int size = 0;
++    if (unsigned char *const data = window.data ? ExportImageToMemory(window, ".png", &size) : nullptr)
++    {
++        std::ofstream(folder / "picture.png", std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char *>(data), size);
++        MemFree(data);
++    }
++    const char *const settings = std::getenv("PS2X_SETTINGS");
++    std::filesystem::copy_file(settings ? std::filesystem::path(settings) : programFolder() / "settings.ini", folder / "settings.ini", error);
++    std::cerr << "[test] report " << folder.filename().string() << std::endl;
++    std::filesystem::copy_file(programFolder() / "log.txt", folder / "log.txt", error); // there may be none
++    MarkScene(indexOf(here), Mark::Bad, false);
++    m_states.Report(folder / "state.sav");
++}
++
++// ---------------------------------------------------------------- the page
++
++std::vector<GameMenu::Item> GameMenu::TestItems() const
++{
++    std::vector<Item> items{{kTabStates, kTabStatesPlace},
++                            {kTabControls, kTabControlsPlace},
++                            {kTabTest, kTabTestPlace},
++                            {kLeave, kLeavePlace},
++                            {kGood, {380.0f, kFirstLine, 150.0f, kTall}},
++                            {kBad, {540.0f, kFirstLine, 150.0f, kTall}},
++                            {kNext, {700.0f, kFirstLine, 290.0f, kTall}},
++                            {kReport, {1000.0f, kFirstLine, 324.0f, kTall}},
++                            {kAmount, {200.0f, kSecondLine, 170.0f, kTall}},
++                            {kNoMoney, {380.0f, kSecondLine, 150.0f, kTall}},
++                            {kSomeMoney, {540.0f, kSecondLine, 150.0f, kTall}},
++                            {kMoreMoney, {700.0f, kSecondLine, 140.0f, kTall}},
++                            {kMuchMoney, {850.0f, kSecondLine, 140.0f, kTall}}};
++    for (int index = 0; index < static_cast<int>(m_marks.size()); ++index)
++        items.push_back({kFirstScene + index, scenePlace(index)});
++    return items;
++}
++
++void GameMenu::ActivateTest(int id)
++{
++    m_stale = true;
++    const int here = indexOf(HostTest::Here());
++    switch (id)
++    {
++    case kGood:
++    case kBad:
++        MarkScene(here, id == kGood ? Mark::Good : Mark::Bad, true);
++        break;
++    case kNext:
++    {
++        // The next one without a mark after this one, from the start again at the end.
++        const int count = static_cast<int>(m_marks.size());
++        for (int step = 1; step <= count; ++step)
++            if (const int index = (here + step) % count; index != here && m_marks[static_cast<size_t>(index)] == Mark::None)
++            {
++                JumpTo(index);
++                break;
++            }
++        break;
++    }
++    case kReport:
++        StartReport();
++        break;
++    case kAmount:
++        m_typed.clear();
++        Begin(Ask::Money);
++        break;
++    case kNoMoney:
++        HostTest::SetMoney(0);
++        break;
++    case kSomeMoney:
++    case kMoreMoney:
++    case kMuchMoney:
++        HostTest::SetMoney(std::min(kMostMoney, HostTest::Money() + (id == kSomeMoney ? 1000 : id == kMoreMoney ? 10000 : 100000)));
++        break;
++    default:
++        if (id >= kFirstScene)
++        {
++            m_scene = id - kFirstScene;
++            Begin(Ask::Scene);
++        }
++        else
++            Activate(id);
++        break;
++    }
++}
++
++void GameMenu::UpdateTest(const Input &input)
++{
++    const std::vector<Item> items = TestItems();
++    const int pointed = Pointed(items, input);
++    if (pointed != 0 && (input.moved || input.click) && pointed != m_focus)
++    {
++        m_focus = pointed;
++        m_stale = true;
++    }
++    if (input.click)
++    {
++        if (pointed != 0)
++            ActivateTest(pointed);
++    }
++    else if (input.confirm || IsKeyPressed(KEY_SPACE))
++        ActivateTest(m_focus);
++    else if (input.across != 0 || input.down != 0)
++        m_focus = Beside(items, m_focus, input.down == 0 ? input.across : 0, input.down);
++}
++
++void GameMenu::TypeMoney()
++{
++    for (int number = 0; number < 10; ++number)
++        if ((IsKeyPressed(KEY_ZERO + number) || IsKeyPressed(KEY_KP_0 + number)) && m_typed.size() < 6u)
++        {
++            m_typed += static_cast<char>('0' + number);
++            m_stale = true;
++        }
++    if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_typed.empty())
++    {
++        m_typed.pop_back();
++        m_stale = true;
++    }
++}
++
++void GameMenu::AnsweredTest(Ask asked, int answer)
++{
++    if (asked == Ask::Money)
++    {
++        if (answer == 0 && !m_typed.empty())
++            HostTest::SetMoney(std::min(kMostMoney, std::atoi(m_typed.c_str())));
++    }
++    else if (answer == 0)
++        JumpTo(m_scene);
++    else if (answer == 1 || answer == 2)
++        MarkScene(m_scene, answer == 1 ? Mark::Good : Mark::Bad, true);
++}
++
++std::string GameMenu::TestTitle() const
++{
++    return m_ask == Ask::Money ? Say("test.money", "Money") : Say("test.scene", "Scene") + " " + nameOf(HostTest::Places()[static_cast<size_t>(m_scene)]);
++}
++
++std::string GameMenu::TestLine() const
++{
++    if (m_ask == Ask::Money)
++        return m_typed.empty() ? Say("test.type", "Type the amount.") : spaced(std::atoi(m_typed.c_str()));
++    const Mark mark = m_marks[static_cast<size_t>(m_scene)];
++    return mark == Mark::Good ? Say("test.good", "Fine") : mark == Mark::Bad ? Say("test.bad", "Fault") : Say("test.unseen", "not seen yet");
++}
++
++void GameMenu::PaintTest()
++{
++    const HostTest::Place here = HostTest::Here();
++    const int index = indexOf(here);
++    const Mark mark = index < 0 ? Mark::None : m_marks[static_cast<size_t>(index)];
++    m_canvas.Fit(Say("test.now", "Now:") + " " + (index < 0 ? "\xE2\x80\x93" : nameOf(here)), {kLeft, kFirstLine, 330.0f, kTall}, 30.0f, kText);
++    m_canvas.Fit(Say("test.money", "Money"), {kLeft, kSecondLine, 155.0f, kTall}, 28.0f, kText);
++    const auto count = [this](Mark which) { return static_cast<int>(std::count(m_marks.begin(), m_marks.end(), which)); };
++    const std::vector<Item> items = TestItems();
++    const auto button = [&](int id, const std::string &text)
++    {
++        const auto item = std::find_if(items.begin(), items.end(), [id](const Item &one) { return one.id == id; });
++        const bool on = (id == kGood && mark == Mark::Good) || (id == kBad && mark == Mark::Bad);
++        Button(item->place, text, 24.0f, on, m_focus == id);
++    };
++    button(kGood, Say("test.good", "Fine"));
++    button(kBad, Say("test.bad", "Fault"));
++    button(kNext, Say("test.next", "Next one not seen"));
++    button(kReport, Say("test.report", "Report a fault") + (PSPadBackend::isStateKey(KEY_F9) ? "" : " (F9)"));
++    button(kAmount, spaced(HostTest::Money()));
++    button(kNoMoney, "0");
++    button(kSomeMoney, "+ 1 000");
++    button(kMoreMoney, "+ 10 000");
++    button(kMuchMoney, "+ 100 000");
++    const int good = count(Mark::Good), bad = count(Mark::Bad);
++    m_canvas.Fit(Say("test.good", "Fine") + " " + std::to_string(good) + "   " + Say("test.bad", "Fault") + " " + std::to_string(bad) + "   " + Say("test.left", "Left") + " " +
++                     std::to_string(static_cast<int>(m_marks.size()) - good - bad),
++                 {1000.0f, kSecondLine, 324.0f, kTall}, 24.0f, kDim, MenuCanvas::Side::Middle);
++    for (int i = 0; i < static_cast<int>(m_marks.size()); ++i)
++    {
++        const Rectangle place = scenePlace(i);
++        const Mark of = m_marks[static_cast<size_t>(i)];
++        m_canvas.Fill(place, of == Mark::Good ? kGoodColor : of == Mark::Bad ? kBadColor : kCell);
++        if (i == index)
++            m_canvas.Frame(place, 3.0f, kText);
++        if (m_focus == kFirstScene + i)
++            m_canvas.Frame(place, 3.0f, kEdge);
++        m_canvas.Fit(nameOf(HostTest::Places()[static_cast<size_t>(i)]), place, 21.0f, kText, MenuCanvas::Side::Middle);
++    }
++    m_canvas.Fit(!m_message.empty() ? m_message : Say("test.hint", "Click a scene to go there or to mark it. Your own saves are left alone here."), {kLeft, kHeight - 58.0f, kWidth - 2.0f * kLeft, 40.0f}, 28.0f,
++                 m_message.empty() ? kDim : kEdge);
 +}
 diff --git a/ps2xRuntime/src/lib/gs/gs_copy_spv.h b/ps2xRuntime/src/lib/gs/gs_copy_spv.h
 new file mode 100644
@@ -6687,7 +7175,7 @@ index 0000000..0e09908
 +	0x00010038
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f42ccda..65c7b0d 100644
+index f42ccda..8948a62 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -1,4 +1,5 @@
@@ -7560,7 +8048,7 @@ index f42ccda..65c7b0d 100644
 +            }
 +        }
 +    }
-+    else if (m_smooth && ((m_smoothMayShrink && m_smooth->WantedScale() < m_smooth->Scale()) || m_smooth->PicturesUnreadable()))
++    else if (m_smooth && ((m_smoothMayShrink && m_smooth->WantedScale() != m_smooth->Scale()) || m_smooth->PicturesUnreadable()))
 +    {
 +        // Made on the side, so that the game does not stop for it.
 +        m_nextSmooth = std::async(std::launch::async, [scale = m_smooth->WantedScale()]()
@@ -11403,10 +11891,10 @@ index 0000000..a22c02d
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_smooth.cpp b/ps2xRuntime/src/lib/gs/gs_smooth.cpp
 new file mode 100644
-index 0000000..7997942
+index 0000000..959ca54
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_smooth.cpp
-@@ -0,0 +1,6269 @@
+@@ -0,0 +1,6273 @@
 +#include "runtime/gs/gs_smooth.h"
 +#include "runtime/hitch_log.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -17671,6 +18159,10 @@ index 0000000..7997942
 +        m_slowTimes = each > 0.015 ? m_slowTimes + 1u : 0u;
 +        if (m_slowTimes >= 4u && scale > 1u)
 +            m_wantedScale = std::clamp(static_cast<uint32_t>(static_cast<double>(scale) * std::sqrt(0.011 / each)), 1u, scale - 1u);
++        // PS2X_SMOOTH_SHRINK: another size again and again, to try the change on any card.
++        static const bool change = std::getenv("PS2X_SMOOTH_SHRINK") != nullptr;
++        if (change && scale > 1u)
++            m_wantedScale = scale % 2u != 0u ? scale - 1u : scale + 1u;
 +        m_busy = 0.0;
 +        m_busyCount = 0u;
 +    }
@@ -18202,10 +18694,10 @@ index 0000000..d8aee2d
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_vulkan_raster.cpp b/ps2xRuntime/src/lib/gs/gs_vulkan_raster.cpp
 new file mode 100644
-index 0000000..30f89bd
+index 0000000..7cf7174
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_vulkan_raster.cpp
-@@ -0,0 +1,2225 @@
+@@ -0,0 +1,2297 @@
 +#include "runtime/gs/gs_vulkan_raster.h"
 +
 +#if defined(PS2X_ENABLE_VULKAN) && defined(_WIN32)
@@ -18369,6 +18861,31 @@ index 0000000..30f89bd
 +    }
 +}
 +
++// The device and its queues. A renderer of another size takes over the one there is: taking a device down while the next
++// one already draws and shows pictures ends the program on some computers.
++struct GSVulkanHome
++{
++    VkInstance instance = VK_NULL_HANDLE;
++    VkPhysicalDevice physical = VK_NULL_HANDLE;
++    VkDevice device = VK_NULL_HANDLE;
++    VkQueue queue = VK_NULL_HANDLE, windowQueue = VK_NULL_HANDLE;
++    uint32_t queueFamily = 0u, windowFamily = 0u;
++    std::string deviceName;
++    VkPhysicalDeviceMemoryProperties memoryProperties{};
++    std::mutex queueInUse; // several renderers, and the window when it has no queue of its own
++    // What it was made for.
++    GSUpscaling kind = GSUpscaling::Off;
++    bool upscaling = false;
++    void *area = nullptr;
++
++    ~GSVulkanHome()
++    {
++        vkDeviceWaitIdle(device);
++        vkDestroyDevice(device, nullptr);
++        vkDestroyInstance(instance, nullptr);
++    }
++};
++
 +struct GSVulkanRaster::Impl
 +{
 +    struct Buffer
@@ -18399,7 +18916,7 @@ index 0000000..30f89bd
 +    bool ownWindow = false;
 +    uint32_t windowFamily = 0u;
 +    VkQueue windowQueue = VK_NULL_HANDLE;
-+    std::mutex queueInUse; // for when that is the same queue
++    std::shared_ptr<GSVulkanHome> home; // owns the device once that is complete
 +    std::string deviceName;
 +    VkPhysicalDeviceMemoryProperties memoryProperties{};
 +
@@ -18470,7 +18987,13 @@ index 0000000..30f89bd
 +    {
 +        if (device)
 +        {
-+            vkDeviceWaitIdle(device);
++            // Only for its own work: others may be using the device.
++            for (const Slot &slot : slots)
++                if (slot.pending)
++                    vkWaitForFences(device, 1u, &slot.fence, VK_TRUE, UINT64_MAX);
++            for (const PictureSlot &picture : pictures)
++                if (picture.submitted)
++                    vkWaitForFences(device, 1u, &picture.fence, VK_TRUE, UINT64_MAX);
 +            for (Slot &slot : slots)
 +            {
 +                destroy(slot.stream);
@@ -18517,9 +19040,10 @@ index 0000000..30f89bd
 +                vkDestroyDescriptorPool(device, descriptorPool, nullptr);
 +            if (setLayout)
 +                vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
-+            vkDestroyDevice(device, nullptr);
++            if (!home)
++                vkDestroyDevice(device, nullptr);
 +        }
-+        if (instance)
++        if (instance && !home)
 +            vkDestroyInstance(instance, nullptr);
 +    }
 +
@@ -18716,8 +19240,26 @@ index 0000000..30f89bd
 +        const GSUpscaling kind = forWindow ? wantedUpscaling.load() : GSUpscaling::Off;
 +        GSUpscaler::Needs needs;
 +        std::string refusal;
-+        bool upscaling = kind != GSUpscaling::Off && GSUpscaler::Prepare(kind, needs, refusal);
 +        outputScale = std::max(wantedOutputScale.load(), scale);
++        static std::weak_ptr<GSVulkanHome> windowHome;
++        bool exports = false;
++        if (std::shared_ptr<GSVulkanHome> there = forWindow ? windowHome.lock() : nullptr; there && there->area == windowArea && there->kind == kind)
++        {
++            home = std::move(there);
++            instance = home->instance;
++            physical = home->physical;
++            device = home->device;
++            queue = home->queue;
++            windowQueue = home->windowQueue;
++            queueFamily = home->queueFamily;
++            windowFamily = home->windowFamily;
++            deviceName = home->deviceName;
++            memoryProperties = home->memoryProperties;
++            ownWindow = shares = true;
++            finish(kind, home->upscaling, refusal, exports);
++            return;
++        }
++        bool upscaling = kind != GSUpscaling::Off && GSUpscaler::Prepare(kind, needs, refusal);
 +        application.apiVersion = upscaling ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
 +        VkInstanceCreateInfo instanceInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
 +        instanceInfo.pApplicationInfo = &application;
@@ -18806,7 +19348,7 @@ index 0000000..30f89bd
 +        deviceInfo.queueCreateInfoCount = ownWindow && windowFamily != queueFamily ? 2u : 1u;
 +        deviceInfo.pQueueCreateInfos = queueInfo;
 +        const char *const exportExtension = "VK_KHR_external_memory_win32";
-+        const bool exports = !ownWindow && forWindow && drawsWindow() && hasExtension(exportExtension);
++        exports = !ownWindow && forWindow && drawsWindow() && hasExtension(exportExtension);
 +        shares = ownWindow || exports;
 +        if (!upscaling)
 +            deviceNames.clear();
@@ -18825,6 +19367,27 @@ index 0000000..30f89bd
 +        vkGetDeviceQueue(device, queueFamily, 0u, &queue);
 +        if (ownWindow)
 +            vkGetDeviceQueue(device, windowFamily, windowIndex, &windowQueue);
++        home = std::make_shared<GSVulkanHome>();
++        home->instance = instance;
++        home->physical = physical;
++        home->device = device;
++        home->queue = queue;
++        home->windowQueue = windowQueue;
++        home->queueFamily = queueFamily;
++        home->windowFamily = windowFamily;
++        home->deviceName = deviceName;
++        home->memoryProperties = memoryProperties;
++        home->kind = kind;
++        home->upscaling = upscaling;
++        home->area = windowArea;
++        if (ownWindow)
++            windowHome = home;
++        finish(kind, upscaling, refusal, exports);
++    }
++
++    // All that belongs to this renderer alone.
++    void finish(GSUpscaling kind, bool upscaling, std::string &refusal, bool exports)
++    {
 +        if (upscaling)
 +        {
 +            const GSUpscaler::Setup setup{instance, physical, device, queueFamily, kMaxPictureWidth * scale, kMaxPictureHeight * scale,
@@ -19461,7 +20024,7 @@ index 0000000..30f89bd
 +
 +    void hand(const VkSubmitInfo &info, VkFence fence)
 +    {
-+        std::lock_guard<std::mutex> lock(queueInUse);
++        std::lock_guard<std::mutex> lock(home->queueInUse);
 +        check(vkQueueSubmit(queue, 1u, &info, fence), "vkQueueSubmit");
 +    }
 +
@@ -20165,12 +20728,13 @@ index 0000000..30f89bd
 +        share.device = m->device;
 +        share.family = m->windowFamily;
 +        share.queue = m->windowQueue;
-+        share.queueInUse = m->windowQueue == m->queue ? &m->queueInUse : nullptr;
++        share.queueInUse = m->windowQueue == m->queue ? &m->home->queueInUse : nullptr;
 +        share.instanceFunctions = vkGetInstanceProcAddr;
 +        share.deviceFunctions = vkGetDeviceProcAddr;
 +        if (m->upscaler)
 +            m->upscaler->WindowFunctions(share.instanceFunctions, share.deviceFunctions);
-+        share.alive = m;
++        share.alive = m->home;
++        picture.owner = m;
 +        picture.device = std::make_shared<const GSVulkanShare>(std::move(share));
 +        picture.buffer = slot.pixels.buffer;
 +    }
@@ -20460,10 +21024,10 @@ index 0000000..103f167
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_vulkan_window.cpp b/ps2xRuntime/src/lib/gs/gs_vulkan_window.cpp
 new file mode 100644
-index 0000000..176154a
+index 0000000..c66e47a
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_vulkan_window.cpp
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,704 @@
 +#include "runtime/gs/gs_vulkan_window.h"
 +
 +#if defined(PS2X_ENABLE_VULKAN) && defined(_WIN32)
@@ -20555,6 +21119,7 @@ index 0000000..176154a
 +                nextHeld->store(false, std::memory_order_release);
 +            next = static_cast<VkBuffer>(picture.buffer);
 +            nextHeld = picture.held;
++            nextOwner = picture.owner;
 +            nextWidth = width;
 +            nextHeight = height;
 +        }
@@ -20632,6 +21197,8 @@ index 0000000..176154a
 +                change(frame.commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT);
 +                frame.held = std::move(nextHeld);
 +                nextHeld.reset();
++                frame.owner = std::move(nextOwner);
++                nextOwner.reset();
 +                next = VK_NULL_HANDLE;
 +            }
 +            const VkImage screen = images[index];
@@ -20752,6 +21319,7 @@ index 0000000..176154a
 +            VkDeviceMemory labelMemory = VK_NULL_HANDLE;
 +            uint8_t *label = nullptr;
 +            std::shared_ptr<std::atomic<bool>> held; // the picture being read
++            std::shared_ptr<void> owner;             // and whose it is
 +        };
 +
 +        std::unique_lock<std::mutex> lockQueue() const { return share.queueInUse ? std::unique_lock<std::mutex>(*share.queueInUse) : std::unique_lock<std::mutex>(); }
@@ -20761,6 +21329,7 @@ index 0000000..176154a
 +            if (frame.held)
 +                frame.held->store(false, std::memory_order_release);
 +            frame.held.reset();
++            frame.owner.reset();
 +        }
 +
 +        // One copy after another within the same image.
@@ -21060,6 +21629,7 @@ index 0000000..176154a
 +
 +        VkBuffer next = VK_NULL_HANDLE;
 +        std::shared_ptr<std::atomic<bool>> nextHeld;
++        std::shared_ptr<void> nextOwner;
 +        uint32_t nextWidth = 0u, nextHeight = 0u;
 +    };
 +
@@ -22156,6 +22726,108 @@ index 0000000..856f355
 +    VkBool32 opticalFlow;
 +};
 +#endif
+diff --git a/ps2xRuntime/src/lib/host_crash.cpp b/ps2xRuntime/src/lib/host_crash.cpp
+new file mode 100644
+index 0000000..e71f96d
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host_crash.cpp
+@@ -0,0 +1,96 @@
++#include "runtime/host_crash.h"
++
++#if defined(_WIN32)
++#define NOMINMAX
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++
++#include <atomic>
++#include <csignal>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++
++namespace
++{
++    std::atomic<bool> told{false};
++
++    // Straight to the file: the program's own streams may be locked by the thread that broke down.
++    void say(const char *text)
++    {
++        DWORD written = 0u;
++        (void)WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
++    }
++
++    void sayPlace(const void *address)
++    {
++        char line[MAX_PATH + 64], file[MAX_PATH] = "?";
++        HMODULE module = nullptr;
++        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<const char *>(address), &module))
++            (void)GetModuleFileNameA(module, file, sizeof(file));
++        const char *const slash = std::strrchr(file, '\\');
++        std::snprintf(line, sizeof(line), "[crash]   %s+0x%llx\n", slash ? slash + 1 : file,
++                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(address) - reinterpret_cast<uintptr_t>(module)));
++        say(line);
++    }
++
++    void sayWay()
++    {
++        void *way[48];
++        const USHORT count = CaptureStackBackTrace(1u, 48u, way, nullptr);
++        for (USHORT i = 0; i < count; ++i)
++            sayPlace(way[i]);
++    }
++
++    LONG WINAPI broken(EXCEPTION_POINTERS *what)
++    {
++        if (!told.exchange(true))
++        {
++            const EXCEPTION_RECORD &record = *what->ExceptionRecord;
++            char line[160];
++            std::snprintf(line, sizeof(line), "\n[crash] fault 0x%08lx in thread %lu, touching 0x%llx\n", record.ExceptionCode, GetCurrentThreadId(),
++                          record.NumberParameters > 1u ? static_cast<unsigned long long>(record.ExceptionInformation[1]) : 0ull);
++            say(line);
++            sayPlace(record.ExceptionAddress);
++            CONTEXT context = *what->ContextRecord;
++            for (int depth = 0; depth < 48 && context.Rip != 0u; ++depth)
++            {
++                DWORD64 base = 0u, frame = 0u;
++                void *data = nullptr;
++                if (PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &base, nullptr))
++                    (void)RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &data, &frame, nullptr);
++                else if (depth == 0) // a call to nowhere: the way back is on top of the stack
++                {
++                    context.Rip = *reinterpret_cast<const DWORD64 *>(context.Rsp);
++                    context.Rsp += 8u;
++                }
++                else
++                    break;
++                if (context.Rip != 0u)
++                    sayPlace(reinterpret_cast<const void *>(context.Rip));
++            }
++        }
++        return EXCEPTION_CONTINUE_SEARCH;
++    }
++
++    void aborted(int)
++    {
++        if (!told.exchange(true))
++        {
++            say("\n[crash] the program gave up\n");
++            sayWay();
++        }
++    }
++}
++
++void HostCrashLog()
++{
++    SetUnhandledExceptionFilter(&broken);
++    (void)std::signal(SIGABRT, &aborted);
++}
++
++#else
++
++void HostCrashLog() {}
++
++#endif
 diff --git a/ps2xRuntime/src/lib/host_gamepad.cpp b/ps2xRuntime/src/lib/host_gamepad.cpp
 new file mode 100644
 index 0000000..cc029fd
@@ -22786,6 +23458,108 @@ index 0000000..68cdd5b
 +    if (!error)
 +        g_changed.clear();
 +    return !error;
++}
+diff --git a/ps2xRuntime/src/lib/host_test.cpp b/ps2xRuntime/src/lib/host_test.cpp
+new file mode 100644
+index 0000000..0f9d39e
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host_test.cpp
+@@ -0,0 +1,96 @@
++#include "runtime/host_test.h"
++
++#include "ps2_runtime.h"
++#include "runtime/host_settings.h"
++
++#include <atomic>
++#include <iostream>
++#include <system_error>
++#include <utility>
++
++namespace
++{
++    std::vector<HostTest::Place> s_places;
++    std::atomic<uint64_t> s_here{0}, s_jump{0}; // chapter and scene in one, 0 for none
++    std::atomic<int> s_money{0}, s_wanted{-1}; // -1: nothing asked for
++    std::atomic<bool> s_canJump{false};
++
++    uint64_t packed(HostTest::Place place)
++    {
++        return static_cast<uint64_t>(static_cast<uint32_t>(place.chapter)) << 32u | static_cast<uint32_t>(place.scene);
++    }
++    HostTest::Place unpacked(uint64_t value)
++    {
++        return {static_cast<int>(value >> 32u), static_cast<int>(value & 0xFFFFFFFFu)};
++    }
++}
++
++namespace HostTest
++{
++    bool On()
++    {
++        static const bool on = HostSettings::Bool("test_menu", false);
++        return on;
++    }
++
++    std::filesystem::path Folder()
++    {
++        return PS2Runtime::getIoPaths().elfDirectory / "test";
++    }
++
++    std::filesystem::path Card(const std::filesystem::path &game)
++    {
++        if (!On())
++            return game / "mc0";
++        const std::filesystem::path folder = game / "test";
++        std::error_code error;
++        if (!std::filesystem::exists(folder / "mc0", error))
++            for (const char *part : {"savestates", "mc1", "mc0"}) // the one that is asked for comes last
++                if (std::filesystem::exists(game / part, error))
++                {
++                    std::filesystem::create_directories(folder, error);
++                    std::filesystem::copy(game / part, folder / part, std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, error);
++                    if (error)
++                        std::cerr << "[test] not copied: " << part << ": " << error.message() << std::endl;
++                }
++        return folder / "mc0";
++    }
++
++    void Offer(std::vector<Place> places) { s_places = std::move(places); }
++
++    void Now(Place place, int money, bool canJump)
++    {
++        s_here.store(packed(place), std::memory_order_relaxed);
++        s_money.store(money, std::memory_order_relaxed);
++        s_canJump.store(canJump, std::memory_order_relaxed);
++    }
++
++    bool TakeJump(Place &place)
++    {
++        const uint64_t wanted = s_jump.exchange(0u, std::memory_order_relaxed);
++        place = unpacked(wanted);
++        return wanted != 0u;
++    }
++
++    bool TakeMoney(int &money)
++    {
++        money = s_wanted.exchange(-1, std::memory_order_relaxed);
++        return money >= 0;
++    }
++
++    const std::vector<Place> &Places() { return s_places; }
++    Place Here() { return unpacked(s_here.load(std::memory_order_relaxed)); }
++    int Money()
++    {
++        const int wanted = s_wanted.load(std::memory_order_relaxed);
++        return wanted >= 0 ? wanted : s_money.load(std::memory_order_relaxed);
++    }
++    bool CanJump() { return s_canJump.load(std::memory_order_relaxed); }
++    void Jump(Place place) { s_jump.store(packed(place), std::memory_order_relaxed); }
++    void SetMoney(int money) { s_wanted.store(money, std::memory_order_relaxed); }
++    std::string &Speed()
++    {
++        static std::string speed;
++        return speed;
++    }
 +}
 diff --git a/ps2xRuntime/src/lib/menu_canvas.cpp b/ps2xRuntime/src/lib/menu_canvas.cpp
 new file mode 100644
@@ -24211,7 +24985,7 @@ index 8590f14..de98755 100644
 +    return g_drawPointer.load(std::memory_order_acquire);
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..cc8a97e 100644
+index e60e0ba..6fc2041 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -1,4 +1,11 @@
@@ -24226,12 +25000,13 @@ index e60e0ba..cc8a97e 100644
  #include "ps2_log.h"
  #include "ps2_stubs.h"
  #include "ps2_syscalls.h"
-@@ -7,10 +14,13 @@
+@@ -7,10 +14,14 @@
  #include "runtime/gs/gs_frontend.h"
  #include "runtime/gs/gs_cpu_backend.h"
  #include "runtime/ee_scheduler.h"
 +#include "runtime/ps2_save_state.h"
 +#include "game_menu.h"
++#include "runtime/host_test.h"
  #include "ThreadNaming.h"
  #include "Kernel/Stubs/Audio.h"
  #include "Kernel/Stubs/GS.h"
@@ -24240,7 +25015,7 @@ index e60e0ba..cc8a97e 100644
  #include "ps2_host_backend.h"
  #include "ps2_iop_host.h"
  #include "ps2_audio_stream.h"
-@@ -21,6 +31,7 @@
+@@ -21,6 +32,7 @@
  #include <fstream>
  #include <algorithm>
  #include <array>
@@ -24248,7 +25023,7 @@ index e60e0ba..cc8a97e 100644
  #include <cstring>
  #include <limits>
  #include <chrono>
-@@ -91,10 +102,21 @@ struct ProgramHeader
+@@ -91,10 +103,21 @@ struct ProgramHeader
  
  namespace
  {
@@ -24271,7 +25046,7 @@ index e60e0ba..cc8a97e 100644
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
      constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
-@@ -377,6 +399,19 @@ namespace
+@@ -377,6 +400,19 @@ namespace
      }
  }
  
@@ -24291,7 +25066,7 @@ index e60e0ba..cc8a97e 100644
  static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-@@ -388,7 +423,6 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -388,7 +424,6 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      static uint32_t s_lastHeight = 0u;
      static bool s_hasUploadedFrame = false;
      static std::vector<uint8_t> s_scratch;
@@ -24299,7 +25074,7 @@ index e60e0ba..cc8a97e 100644
  
      const uint64_t currentTick = rt->eeScheduler().currentVSyncTick();
      // PS2X_PERF_LOG=1 prints guest vblanks/s against host frames/s every 5 s, so a
-@@ -439,14 +473,14 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -439,14 +474,14 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              }
          }
      }
@@ -24316,7 +25091,7 @@ index e60e0ba..cc8a97e 100644
      {
          outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
          outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
-@@ -459,14 +493,28 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -459,14 +494,28 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -24353,7 +25128,7 @@ index e60e0ba..cc8a97e 100644
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
          outWidth = FB_WIDTH;
-@@ -529,28 +577,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -529,28 +578,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      s_lastWidth = width;
      s_lastHeight = height;
  
@@ -24385,7 +25160,7 @@ index e60e0ba..cc8a97e 100644
      outWidth = width;
      outHeight = height;
      s_hasUploadedFrame = true;
-@@ -562,6 +591,7 @@ PS2Runtime::PS2Runtime()
+@@ -562,6 +592,7 @@ PS2Runtime::PS2Runtime()
      m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
  
      m_eeScheduler = std::make_unique<EeScheduler>(*this);
@@ -24393,7 +25168,7 @@ index e60e0ba..cc8a97e 100644
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -582,7 +612,7 @@ PS2Runtime::PS2Runtime()
+@@ -582,7 +613,7 @@ PS2Runtime::PS2Runtime()
      m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
      m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
      m_guestHeapConfigured = false;
@@ -24402,7 +25177,7 @@ index e60e0ba..cc8a97e 100644
      m_asyncCallbackStackTop = PS2_RAM_SIZE;
  }
  
-@@ -734,6 +764,20 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
+@@ -734,6 +765,20 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
      return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
  }
  
@@ -24423,7 +25198,7 @@ index e60e0ba..cc8a97e 100644
  bool PS2Runtime::syncCoreSubsystems()
  {
      uint8_t *const rdram = m_memory.getRDRAM();
-@@ -750,8 +794,13 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -750,8 +795,13 @@ bool PS2Runtime::syncCoreSubsystems()
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
      m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
@@ -24438,7 +25213,7 @@ index e60e0ba..cc8a97e 100644
      m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
                                   {
                                       R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-@@ -815,12 +864,33 @@ bool PS2Runtime::initialize(const char *title)
+@@ -815,12 +865,33 @@ bool PS2Runtime::initialize(const char *title)
  #if defined(PLATFORM_VITA)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
@@ -24475,7 +25250,7 @@ index e60e0ba..cc8a97e 100644
          if (m_debugUiInitCallback)
          {
              m_debugUiInitCallback(*this, m_debugUiUserData);
-@@ -1055,8 +1125,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1055,8 +1126,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
      }
      {
          std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
@@ -24485,7 +25260,16 @@ index e60e0ba..cc8a97e 100644
          m_asyncCallbackStackTop = PS2_RAM_SIZE;
      }
  
-@@ -1172,6 +1241,122 @@ namespace
+@@ -1146,7 +1216,7 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+     {
+         paths.hostRoot = paths.elfDirectory;
+         paths.cdRoot = paths.elfDirectory;
+-        paths.mcRoot = paths.elfDirectory / "mc0";
++        paths.mcRoot = HostTest::Card(paths.elfDirectory);
+     }
+ 
+     setIoPaths(paths);
+@@ -1172,6 +1242,122 @@ namespace
      }
  }
  
@@ -24608,7 +25392,7 @@ index e60e0ba..cc8a97e 100644
  bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
  {
      uint32_t slot = 0u;
-@@ -2109,6 +2294,12 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2109,6 +2295,12 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
      {
          return;
      }
@@ -24621,7 +25405,7 @@ index e60e0ba..cc8a97e 100644
      if (base < m_asyncCallbackStackFloor)
      {
          std::cerr << "[runtime] stack range 0x" << std::hex << base << "-0x" << end
-@@ -2271,13 +2462,16 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+@@ -2271,13 +2463,16 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
      ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
      m_memory.writeIORegister(GIF_TADR, tadr);
      ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
@@ -24638,7 +25422,7 @@ index e60e0ba..cc8a97e 100644
          drainCompletedDmacHandlers(rdram);
          return;
      }
-@@ -2468,7 +2662,11 @@ void PS2Runtime::run()
+@@ -2468,7 +2663,11 @@ void PS2Runtime::run()
      Texture2D frameTex = LoadTextureFromImage(blank);
      UnloadImage(blank);
  
@@ -24650,7 +25434,7 @@ index e60e0ba..cc8a97e 100644
  
      // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
      // drawing on the game thread.
-@@ -2477,6 +2675,85 @@ void PS2Runtime::run()
+@@ -2477,6 +2676,85 @@ void PS2Runtime::run()
          if (!asyncSetting || asyncSetting[0] != '0')
          {
              auto backend = std::make_unique<GSCpuBackend>();
@@ -24736,7 +25520,7 @@ index e60e0ba..cc8a97e 100644
              backend->SetAsync(true);
              backend->SetDisplayRegisters(&m_memory.gs());
              m_gs.setRasterBackend(std::move(backend));
-@@ -2488,6 +2765,7 @@ void PS2Runtime::run()
+@@ -2488,6 +2766,7 @@ void PS2Runtime::run()
          ThreadNaming::SetCurrentThreadName("GameThread");
          try
          {
@@ -24744,7 +25528,7 @@ index e60e0ba..cc8a97e 100644
              m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
              m_eeScheduler->run();
              uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
-@@ -2504,6 +2782,10 @@ void PS2Runtime::run()
+@@ -2504,6 +2783,10 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -24755,7 +25539,7 @@ index e60e0ba..cc8a97e 100644
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
-@@ -2543,27 +2825,264 @@ void PS2Runtime::run()
+@@ -2543,27 +2826,266 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -24819,6 +25603,8 @@ index e60e0ba..cc8a97e 100644
 +                const double fps = static_cast<double>(pictures - lastPictures) / seconds;
 +                const double speed = static_cast<double>(vblanks - lastTick) / seconds / 60.0 * 100.0;
 +                std::snprintf(text, sizeof(text), "%.0f FPS   %.0f %%", fps, speed);
++                if (pictures != lastPictures) // not while the menu holds the game
++                    HostTest::Speed() = text;
 +                // Without being asked it only notes the seconds in which it was slow.
 +                static const bool perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
 +                static uint32_t slowNoted = 0u;
@@ -25028,7 +25814,7 @@ index e60e0ba..cc8a97e 100644
  
          if (WindowShouldClose())
          {
-@@ -2585,6 +3104,7 @@ void PS2Runtime::run()
+@@ -2585,6 +3107,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
@@ -25038,10 +25824,10 @@ index e60e0ba..cc8a97e 100644
      RUNTIME_LOG("[run] exiting loop");
 diff --git a/ps2xRuntime/src/lib/ps2_save_state.cpp b/ps2xRuntime/src/lib/ps2_save_state.cpp
 new file mode 100644
-index 0000000..4174cfb
+index 0000000..1778f79
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_save_state.cpp
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,477 @@
 +#include "runtime/ps2_save_state.h"
 +
 +#include "ps2_iop_host.h"
@@ -25184,6 +25970,11 @@ index 0000000..4174cfb
 +
 +std::filesystem::path SaveStates::File(int slot) const
 +{
++    if (slot == kReport)
++    {
++        const std::lock_guard<std::mutex> lock(m_mutex);
++        return m_reportFile;
++    }
 +    char name[32];
 +    std::snprintf(name, sizeof(name), "state%02d.sav", slot);
 +    return PS2Runtime::getIoPaths().mcRoot.parent_path() / "savestates" / name;
@@ -25201,6 +25992,15 @@ index 0000000..4174cfb
 +    m_loadSlot = 0;
 +    m_askedAt = std::chrono::steady_clock::now();
 +    m_wanted.store(true, std::memory_order_release);
++}
++
++void SaveStates::Report(std::filesystem::path file)
++{
++    {
++        const std::lock_guard<std::mutex> lock(m_mutex);
++        m_reportFile = std::move(file);
++    }
++    Save(kReport);
 +}
 +
 +void SaveStates::Load(int slot)
@@ -25332,14 +26132,13 @@ index 0000000..4174cfb
 +    }
 +    // The disk may take its time; the game goes on meanwhile.
 +    m_writing.store(slot, std::memory_order_release);
-+    m_writer = std::thread([this, slot, body = std::move(body)]()
++    m_writer = std::thread([this, slot, path = File(slot), body = std::move(body)]()
 +                           {
 +        Header header = headerNow();
 +        header.bodySize = body.size();
 +        header.bodyHash = hashOf(body);
 +        const std::vector<uint8_t> packed = pack(body);
 +        header.packedSize = packed.size();
-+        const std::filesystem::path path = File(slot);
 +        std::filesystem::path unfinished = path;
 +        unfinished += ".new";
 +        std::error_code error;
@@ -25367,7 +26166,7 @@ index 0000000..4174cfb
 +        }
 +        m_writing.store(0, std::memory_order_release);
 +        m_changes.fetch_add(1u, std::memory_order_release);
-+        Say("Saved to " + slotText(slot)); });
++        Say(slot == kReport ? "Reported, with the place in the game" : "Saved to " + slotText(slot)); });
 +}
 +
 +void SaveStates::Delete(int slot)
@@ -25489,7 +26288,7 @@ index 0000000..4174cfb
 +                break;
 +            if (save != 0)
 +            {
-+                Say("Cannot save now: " + reason);
++                Say((save == kReport ? "Reported, but without the place in the game: " : "Cannot save now: ") + reason);
 +                done(m_saveSlot, save);
 +                continue;
 +            }
@@ -26476,17 +27275,18 @@ index 0000000..2f440ac
 +    return true;
 +}
 diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
-index 563bcbd..e23f257 100644
+index 563bcbd..9ce5507 100644
 --- a/ps2xRuntime/src/main.cpp
 +++ b/ps2xRuntime/src/main.cpp
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  #include "ps2_runtime.h"
  #include "games_database.h"
++#include "runtime/host_crash.h"
 +#include "runtime/host_preload.h"
  #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
  #include "ps2_debug_panel.h"
  #endif
-@@ -53,7 +54,12 @@ namespace
+@@ -53,7 +55,12 @@ namespace
              return;
          }
  
@@ -26500,10 +27300,11 @@ index 563bcbd..e23f257 100644
          setvbuf(stderr, nullptr, _IONBF, 0);
          dup2(g_logcatPipeFds[1], STDOUT_FILENO);
          dup2(g_logcatPipeFds[1], STDERR_FILENO);
-@@ -170,6 +176,7 @@ int main(int argc, char *argv[])
+@@ -170,6 +177,8 @@ int main(int argc, char *argv[])
      redirectStdioToLogcat();
  #endif
      setupTerminateLogger();
++    HostCrashLog();
 +    HostPreload::Program();
  
      try

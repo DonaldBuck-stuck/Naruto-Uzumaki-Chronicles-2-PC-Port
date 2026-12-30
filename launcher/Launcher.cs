@@ -289,8 +289,8 @@ static class Disc
         foreach (string path in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
         {
             string relative = path.Substring(root.Length);
-            // Memory cards belong to whoever plays from that folder.
-            if (relative.StartsWith("mc0\\", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("mc1\\", StringComparison.OrdinalIgnoreCase))
+            // Memory cards and tests belong to whoever plays from that folder.
+            if (relative.StartsWith("test\\", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("mc0\\", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("mc1\\", StringComparison.OrdinalIgnoreCase))
                 continue;
             string full = path;
             files.Add(new DiscFile { Path = relative, Size = new FileInfo(path).Length, Open = delegate { return new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read); } });
