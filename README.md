@@ -17,7 +17,10 @@ new runtime with a Vulkan renderer, smooth motion at the refresh rate of your mo
 - **High resolution.** The PS2's graphics chip is reproduced in Vulkan compute shaders and drawn at up to your monitor's resolution.
 - **16:9.** The camera shows more at the sides. The original 4:3 is still there.
 - **DLSS and FSR** (optional) for graphics cards that cannot keep up.
-- **Gamepads and keyboard** with remapping. Running follows the analog stick and the camera smoothly.
+- **Mouse and keyboard, or a gamepad**, with remapping. The mouse turns the camera directly and works in every menu and on the world map. Running follows the analog stick and the camera smoothly.
+- **Two players**, each with their own gamepad and buttons: in duels, and with "2P JOIN!" in the story. Either of them can have the keyboard and mouse.
+- **The right buttons on the screen.** The game shows keys while you use the keyboard and mouse, and a gamepad's buttons as soon as you touch it.
+- **A menu over the game** for save states and all controls, without leaving it.
 - **Save states** in ten slots, next to the game's own saves.
 - **Skipping** of logos, videos and dialogue lines with one button.
 - **One-file launcher** that installs the game from your disc, holds all settings and offers new versions.
@@ -38,7 +41,8 @@ Playable, and still in development.
 Known problems:
 
 - With about ten shadow clones the game can slow down a little while other programs keep the processor busy.
-- Lip movement is slightly off in some dialogues.
+- With the Japanese voices the movement of the lips is worked out from the sound, so it is only approximate.
+- Something very large right at the camera, such as a big boss, can tear for a moment in the in-between pictures.
 - Scenes with dialogue run at 30 fps on purpose, because in-between pictures tore there. This can be switched off.
 - The translations of the launcher were not checked by native speakers yet. Corrections are welcome: `launcher/lang`.
 
@@ -70,17 +74,22 @@ Details, DLSS/FSR and help with problems are in [docs/BUILDING.md](docs/BUILDING
 
 ## Controls
 
-Everything can be changed in the launcher. Gamepads work as on the PS2.
+Everything can be changed in the launcher, with two keys or mouse buttons for each action. Gamepads work as on the PS2. In scenes, videos and messages, and where the game waits for Start, a click of the left button goes on too.
 
-| Action | Keyboard | | Action | Keyboard |
+In menus, point and click; the right button or Esc goes back and the wheel scrolls. On the world map the mouse moves the yellow ring and a click sets out. 
+F7 and F8 (or holding Select on a gamepad) open the port's own menu over the game: save states, and all controls. A click on a state asks whether to load, save or delete it, and changed controls count at once.
+
+With two gamepads the first one belongs to player 1 and the second one to player 2. The launcher can swap them, or give a single gamepad to player 2 while player 1 uses mouse and keyboard. Player 2 has their own page of buttons under Controls.
+
+| Action | Keyboard and mouse | | Action | Keyboard and mouse |
 |---|---|---|---|---|
-| Move | W A S D | | L1 / R1 | Q / E |
-| Camera | I J K L | | L2 / R2 | 1 / 3 |
-| Menu directions | Arrows | | Start / Select | Enter / Tab |
-| Cross | X or Space | | Save / load state | F5 / F6 |
-| Square | Z | | List of states | F7 |
-| Triangle | V | | Show fps | F3 |
-| Circle | C or Esc | | Full screen / screenshot | F11 / F12 |
+| Move | W A S D | | Ninjutsu 1 / 2 (R1 / R2) | E / F or 3 |
+| Camera | Mouse or I J K L | | Lock on (L1) | Q or middle button |
+| Menu directions | Arrows | | Switch character (L2) | Left Shift or 1 |
+| Weak attack (square) | Left button or Z | | Start / Select | Enter or Esc / Tab |
+| Strong attack, back (triangle) | Right button or V | | Save / load state | F5 / F6 |
+| Use item (circle) | C | | Save states / controls | F7 / F8 |
+| Jump, confirm (cross) | Space or X | | Show fps, full screen, screenshot | F3, F11, F12 |
 
 ## How it works
 

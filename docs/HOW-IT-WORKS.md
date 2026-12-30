@@ -18,10 +18,16 @@ program relies on.
 | Renderer | `gs_vulkan_raster`, `shaders/gs_raster.comp` | The graphics chip (GS) as a rasterizer in Vulkan compute shaders, at a higher resolution |
 | In-between pictures | `gs_smooth` | Matches triangles of two steps of the game and draws the steps in between |
 | Upscaling | `gs_upscaler` | DLSS and FSR, fed with motion vectors from the matched triangles |
-| Save states | `ps2_save_state`, `save_state_menu` | The whole console in one file |
+| Save states | `ps2_save_state`, `game_menu` | The whole console in one file |
 | Window and input | `gs_vulkan_window`, `host_gamepad`, `ps2_pad` | Full screen, gamepads, remapping |
 
-`port/uc2_controls.cpp` is specific to this game: running with an analog stick and the camera after skipped scenes.
+`port/uc2_controls.cpp` is specific to this game: running with an analog stick, turning the camera by the mouse, clicks that go on in scenes, the title screen, menus and world map on a wide screen, and the camera after skipped scenes. The game cuts the world off exactly at the edge of the picture; here it cuts a little further out, so that the in-between pictures have something to show there.
+
+`port/uc2_pointer.cpp` makes the game's menus and its world map work with the mouse. It answers the game's own questions about pressed buttons, so a gamepad keeps working next to it. The pointer's picture is drawn there too.
+
+`port/uc2_hints.cpp` draws the keys or buttons that belong to each player where the game shows those of a PS2 gamepad.
+
+`port/uc2_mouths.cpp` moves the mouths of talking characters. The disc has one set of movements, made for the English voices, and the European game hurried them for a television of 50 pictures a second. They now keep the pace of the voice, and with the Japanese voices the movement is worked out from the spoken line itself.
 
 ## Why in-between pictures
 

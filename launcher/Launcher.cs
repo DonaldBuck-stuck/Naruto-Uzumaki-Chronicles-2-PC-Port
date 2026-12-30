@@ -9,6 +9,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -21,7 +22,7 @@ static class Program
     static int Main(string[] args)
     {
         Lang.Use(new Settings(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bin", "settings.ini")).Get("language"));
-        // For automated checks: --prepare <iso or folder> <target>, --shot <tab> <png> [language].
+        // For automated checks: --prepare <iso or folder> <target>, --shot <tab, 3 for the second player's controls> <png> [language].
         if (args.Length == 3 && args[0] == "--prepare")
         {
             string log = args[2].TrimEnd('\\') + ".log";
@@ -59,12 +60,17 @@ static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         if (args.Length >= 3 && args[0] == "--shot")
         {
+            // An error must end the check, not open a window.
+            Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs e) { Console.Error.WriteLine(e.Exception); Environment.Exit(1); };
             if (args.Length > 3)
                 Lang.Use(args[3]);
             using (MainForm form = new MainForm(true))
             {
                 form.Show();
-                form.SelectTab(int.Parse(args[1]));
+                int tab = int.Parse(args[1]);
+                form.SelectTab(Math.Min(tab, 2));
+                if (tab == 3)
+                    form.SetPlayer(1);
                 Application.DoEvents();
                 using (Bitmap image = new Bitmap(form.ClientSize.Width, form.ClientSize.Height))
                 {
@@ -412,6 +418,16 @@ class Settings
             lines.AddRange(File.ReadAllLines(path, Encoding.UTF8));
     }
 
+    // The game writes the same file.
+    public void Reload()
+    {
+        if (!File.Exists(path))
+            return;
+        string[] now = File.ReadAllLines(path, Encoding.UTF8);
+        lines.Clear();
+        lines.AddRange(now);
+    }
+
     static string KeyOf(string line)
     {
         line = line.Trim();
@@ -474,11 +490,20 @@ static class Keys2
             {0x11D, 345}, {0x36, 344}, {0x150, 264}, {0x14B, 263}, {0x14D, 262}, {0x148, 265}, {0x52, 320}, {0x4F, 321}, {0x50, 322}, {0x51, 323},
             {0x4B, 324}, {0x4C, 325}, {0x4D, 326}, {0x47, 327}, {0x48, 328}, {0x49, 329}, {0x4E, 334}, {0x53, 330}, {0x135, 331}, {0x11C, 335},
             {0x37, 332}, {0x4A, 333},
-            // F1, F3, F5, F6, F7, F11 and F12 have a meaning of their own in the game.
-            {0x3C, 291}, {0x3E, 293}, {0x42, 297}, {0x43, 298}, {0x44, 299} };
+            // F1, F3, F11 and F12 have a meaning of their own in the game.
+            {0x3C, 291}, {0x3E, 293}, {0x3F, 294}, {0x40, 295}, {0x41, 296}, {0x42, 297}, {0x43, 298}, {0x44, 299} };
         for (int i = 0; i < others.GetLength(0); ++i)
             map[others[i, 0]] = others[i, 1];
         return map;
+    }
+
+    // Mouse buttons follow the keys: 1001 left, 1002 right, 1003 middle, 1004 and 1005 on the side.
+    public const int Mouse = 1000;
+    static readonly string[] MouseNames = { "mouse.left", "mouse.right", "mouse.middle", "mouse.back", "mouse.forward" };
+
+    public static int FromMouse(MouseButtons button)
+    {
+        return button == MouseButtons.Left ? 1001 : button == MouseButtons.Right ? 1002 : button == MouseButtons.Middle ? 1003 : button == MouseButtons.XButton1 ? 1004 : button == MouseButtons.XButton2 ? 1005 : 0;
     }
 
     public static int FromScan(int scan)
@@ -499,7 +524,9 @@ static class Keys2
     public static string Name(int key)
     {
         if (key == 0)
-            return "";
+            return "–";
+        if (key > Mouse && key <= Mouse + MouseNames.Length)
+            return Lang.T(MouseNames[key - Mouse - 1]);
         string name;
         if (names.TryGetValue(key, out name))
             return name;
@@ -516,13 +543,23 @@ static class Keys2
 
 static class PadButtons
 {
-    // Indexed by the game's (raylib's) button number.
-    public static string[] Names { get { return Lang.Table(ref namesNow, ref namesFor, delegate { return new[] {
-        "", Lang.T("key.up"), Lang.T("key.right"), Lang.T("key.down"), Lang.T("key.left"), Lang.T("button.triangle") + " (Y)", Lang.T("button.circle") + " (B)", Lang.T("button.cross") + " (A)", Lang.T("button.square") + " (X)",
-        "L1 (LB)", "L2 (LT)", "R1 (RB)", "R2 (RT)", "Create / Select (View)", "PS / Xbox", "Options / Start (Menu)", Lang.T("button.l3"), Lang.T("button.r3") }; }); } }
-    static string[] namesNow;
-    static string namesFor;
+    // Indexed by the game's (raylib's) button number; the names are those printed on the connected gamepad.
+    public static string[] Names
+    {
+        get
+        {
+            string cross = Lang.T("button.cross"), circle = Lang.T("button.circle"), square = Lang.T("button.square"), triangle = Lang.T("button.triangle"), l3 = Lang.T("button.l3"), r3 = Lang.T("button.r3");
+            string[] rest =
+                Pad.Brand == PadBrand.Xbox ? new[] { "Y", "B", "A", "X", "LB", "LT", "RB", "RT", "View", "Xbox", "Menu", l3, r3 } :
+                Pad.Brand == PadBrand.PlayStation ? new[] { triangle, circle, cross, square, "L1", "L2", "R1", "R2", "Create / Share", "PS", "Options", l3, r3 } :
+                Pad.Brand == PadBrand.Nintendo ? new[] { "X", "A", "B", "Y", "L", "ZL", "R", "ZR", "–", "Home", "+", l3, r3 } :
+                new[] { triangle + " (Y)", circle + " (B)", cross + " (A)", square + " (X)", "L1 (LB)", "L2 (LT)", "R1 (RB)", "R2 (RT)", "Select (View)", "PS / Xbox", "Start (Menu)", l3, r3 };
+            return new[] { "", Lang.T("key.up"), Lang.T("key.right"), Lang.T("key.down"), Lang.T("key.left") }.Concat(rest).ToArray();
+        }
+    }
 }
+
+enum PadBrand { Unknown, Xbox, PlayStation, Nintendo }
 
 // Reads the connected controllers through SDL, which the game folder already contains.
 static class Pad
@@ -537,6 +574,10 @@ static class Pad
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern void SDL_GameControllerClose(IntPtr pad);
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_GameControllerGetAttached(IntPtr pad);
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr SDL_GameControllerName(IntPtr pad);
+    [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr SDL_GameControllerPath(IntPtr pad);
+    [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_JoystickGetDeviceInstanceID(int index);
+    [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr SDL_GameControllerFromInstanceID(int id);
+    [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_GameControllerGetType(IntPtr pad);
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern void SDL_GameControllerUpdate();
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern byte SDL_GameControllerGetButton(IntPtr pad, int button);
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)] static extern short SDL_GameControllerGetAxis(IntPtr pad, int axis);
@@ -544,7 +585,16 @@ static class Pad
     // SDL's button order: A B X Y back guide start leftstick rightstick leftshoulder rightshoulder up down left right
     static readonly int[] toGame = { 7, 6, 8, 5, 13, 14, 15, 16, 17, 9, 11, 1, 3, 4, 2 };
     static bool ready;
-    static IntPtr pad;
+    static readonly List<IntPtr> pads = new List<IntPtr>();
+    static readonly IntPtr[] seats = new IntPtr[2]; // the players' controllers
+    public static int Player; // the one being set up
+    static IntPtr pad { get { return seats[Player]; } }
+
+    // SDL's path of the first player's controller, "none" when a single one belongs to the second player.
+    public static string First = "";
+    public static bool Two { get { return seats[0] != IntPtr.Zero && seats[1] != IntPtr.Zero; } }
+    public static bool Any { get { return pads.Count != 0; } }
+    public static PadBrand Brand { get; private set; }
 
     public static void Start(string folder)
     {
@@ -554,6 +604,7 @@ static class Pad
                 return;
             SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
             SDL_SetHint("SDL_JOYSTICK_THREAD", "1");
+            SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"); // by place, so the lower button is the cross on every gamepad
             ready = SDL_Init(0x2000) == 0; // game controllers
         }
         catch (Exception e)
@@ -562,24 +613,98 @@ static class Pad
         }
     }
 
-    // The name of the connected controller, or null.
-    public static string Poll()
+    static string PathOf(IntPtr which)
+    {
+        try
+        {
+            return which == IntPtr.Zero ? "" : Marshal.PtrToStringAnsi(SDL_GameControllerPath(which)) ?? "";
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return ""; // an older SDL
+        }
+    }
+
+    // The first one connected is the first player's. The game does the same in host_gamepad.cpp.
+    static void Seat(IntPtr which)
+    {
+        if (First != "" && First == PathOf(which) && seats[0] != IntPtr.Zero)
+        {
+            if (seats[1] == IntPtr.Zero)
+                seats[1] = seats[0];
+            seats[0] = which;
+        }
+        else if (First == "none" && seats[1] == IntPtr.Zero)
+            seats[1] = which;
+        else if (seats[0] == IntPtr.Zero)
+            seats[0] = which;
+        else if (seats[1] == IntPtr.Zero)
+            seats[1] = which;
+    }
+
+    // The players trade controllers.
+    public static void Swap()
+    {
+        IntPtr first = seats[0];
+        seats[0] = seats[1];
+        seats[1] = first;
+        Remember();
+    }
+
+    // As the game left it: it can trade them too.
+    public static void Reseat(string first)
+    {
+        First = first;
+        bool alone = seats[0] == IntPtr.Zero || seats[1] == IntPtr.Zero;
+        if (alone ? Any && (first == "none") != (seats[0] == IntPtr.Zero) : first != "" && first == PathOf(seats[1]))
+            Swap();
+    }
+
+    static void Remember()
+    {
+        First = seats[0] != IntPtr.Zero ? PathOf(seats[0]) : seats[1] != IntPtr.Zero ? "none" : First;
+    }
+
+    // The name of a player's controller, or null.
+    public static string Name(int player)
+    {
+        if (seats[player] == IntPtr.Zero)
+            return null;
+        string name = Marshal.PtrToStringAnsi(SDL_GameControllerName(seats[player]));
+        return string.IsNullOrEmpty(name) ? Lang.T("pad.unnamed") : name;
+    }
+
+    public static void Poll()
     {
         if (!ready)
-            return null;
+            return;
         SDL_GameControllerUpdate();
-        if (pad != IntPtr.Zero && SDL_GameControllerGetAttached(pad) == 0)
+        foreach (IntPtr gone in pads.Where(p => SDL_GameControllerGetAttached(p) == 0).ToArray())
         {
-            SDL_GameControllerClose(pad);
-            pad = IntPtr.Zero;
+            for (int i = 0; i < 2; ++i)
+                if (seats[i] == gone)
+                    seats[i] = IntPtr.Zero;
+            pads.Remove(gone);
+            SDL_GameControllerClose(gone);
         }
-        for (int i = 0; pad == IntPtr.Zero && i < SDL_NumJoysticks(); ++i)
-            if (SDL_IsGameController(i) != 0)
-                pad = SDL_GameControllerOpen(i);
+        for (int i = 0; i < SDL_NumJoysticks(); ++i)
+            if (SDL_IsGameController(i) != 0 && SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i)) == IntPtr.Zero)
+            {
+                IntPtr found = SDL_GameControllerOpen(i);
+                if (found == IntPtr.Zero)
+                    continue;
+                pads.Add(found);
+                Seat(found);
+                if (Two)
+                    Remember(); // so that the game gives them out the same way
+            }
         if (pad == IntPtr.Zero)
-            return null;
-        string name = Marshal.PtrToStringAnsi(SDL_GameControllerName(pad));
-        return string.IsNullOrEmpty(name) ? Lang.T("pad.unnamed") : name;
+        {
+            Brand = PadBrand.Unknown;
+            return;
+        }
+        int type = SDL_GameControllerGetType(pad);
+        Brand = type == 1 || type == 2 ? PadBrand.Xbox : type == 3 || type == 4 || type == 7 ? PadBrand.PlayStation : type == 5 || type >= 11 && type <= 13 ? PadBrand.Nintendo : PadBrand.Unknown;
     }
 
     // The game's number of a pressed button, 0 when none is.
@@ -594,20 +719,35 @@ static class Pad
             return 10;
         return SDL_GameControllerGetAxis(pad, 5) > 16000 ? 12 : 0;
     }
+
+    public static bool Holds(int button)
+    {
+        if (pad == IntPtr.Zero || button <= 0)
+            return false;
+        if (button == 10 || button == 12)
+            return SDL_GameControllerGetAxis(pad, button == 10 ? 4 : 5) > 16000;
+        int at = Array.IndexOf(toGame, button);
+        return at >= 0 && SDL_GameControllerGetButton(pad, at) != 0;
+    }
 }
 
 // One row of the controls page. The defaults repeat kDefaults in ps2_pad.cpp.
 class Binding
 {
     public string Name, Label;
-    public int DefaultPad, DefaultKey, DefaultOther;
-    public int PadButton, Key, Other;
-    public Button KeyCell, PadCell;
+    public int DefaultPad;
+    public readonly int[] DefaultKeys, Keys = new int[2]; // the main one and the second one
+    public int PadButton;
+    public readonly PaperButton[] KeyCells = new PaperButton[2];
+    public Label Title;
+    public PaperButton PadCell;
 
-    public Binding(string name, string label, int pad, int key, int other)
+    public Binding(string name, string label, int pad, int main, int second)
     {
-        Name = name; Label = label; DefaultPad = pad; DefaultKey = key; DefaultOther = other;
+        Name = name; Label = label; DefaultPad = pad; DefaultKeys = new[] { main, second };
     }
+
+    public static string Setting(int column) { return column == 0 ? "key_" : "key2_"; }
 }
 
 // ---------------------------------------------------------------- the window
@@ -621,20 +761,24 @@ class Choice
 
 class MainForm : Form
 {
-    static readonly Color Back = Color.FromArgb(24, 26, 32), Panel1 = Color.FromArgb(34, 37, 46), Cell = Color.FromArgb(48, 52, 64),
-                          Accent = Color.FromArgb(240, 120, 20), Fore = Color.FromArgb(236, 236, 240), Dim = Color.FromArgb(160, 165, 178);
+    static readonly Color Cell = Look.Cell, Accent = Look.Accent, Title = Look.Title, Fore = Look.Ink, Dim = Look.Dim;
+    static readonly Rectangle Sheet = new Rectangle(30, 74, 1140, 590); // the paper, in points of a 96 dpi screen
+    static Size Room = Screen.PrimaryScreen.WorkingArea.Size;
+    float scale = 1, fit = 1;
+    Bitmap picture, background;
 
     readonly string bin, exe;
     readonly Settings settings;
     readonly bool offscreen;
-    readonly List<Button> tabs = new List<Button>();
+    readonly List<TabButton> tabs = new List<TabButton>();
     readonly List<Panel> pages = new List<Panel>();
     readonly List<Action> loaders = new List<Action>(); // put the stored settings into the controls
     readonly System.Windows.Forms.Timer padTimer = new System.Windows.Forms.Timer();
-    Label status, padStatus, work;
-    Button play, fromIso, fromFolder, cancel, updateButton;
+    Label status, work;
+    readonly List<PadCard> padCards = new List<PadCard>();
+    PaperButton play, fromIso, fromFolder, cancel, updateButton;
     Label updateText;
-    CheckBox shortcut, upscalers;
+    PaperCheck shortcut, upscalers;
     Release update;
     string installFolder;
     readonly string home = AppDomain.CurrentDomain.BaseDirectory;
@@ -648,21 +792,24 @@ class MainForm : Form
     static Binding[] Bindings()
     {
         return new[] {
-        new Binding("cross", Lang.T("button.cross"), 7, 88, 32), new Binding("circle", Lang.T("button.circle"), 6, 67, 256), new Binding("square", Lang.T("button.square"), 8, 90, 320),
-        new Binding("triangle", Lang.T("button.triangle"), 5, 86, 321), new Binding("l1", "L1", 9, 81, 0), new Binding("r1", "R1", 11, 69, 0),
-        new Binding("l2", "L2", 10, 49, 340), new Binding("r2", "R2", 12, 51, 344), new Binding("l3", "L3", 16, 0, 0), new Binding("r3", "R3", 17, 0, 0),
-        new Binding("start", "Start", 15, 257, 0), new Binding("select", "Select", 13, 258, 0),
-        new Binding("up", Lang.T("key.up"), 1, 265, 0), new Binding("down", Lang.T("key.down"), 3, 264, 0), new Binding("left", Lang.T("key.left"), 4, 263, 0),
-        new Binding("right", Lang.T("key.right"), 2, 262, 0),
+        // Named as in the game's own options.
+        new Binding("square", Lang.T("do.weak"), 8, 1001, 90), new Binding("triangle", Lang.T("do.strong"), 5, 1002, 86), new Binding("circle", Lang.T("do.item"), 6, 67, 0),
+        new Binding("cross", Lang.T("do.jump"), 7, 32, 88), new Binding("r1", Lang.T("do.ninjutsu", 1), 11, 69, 0), new Binding("r2", Lang.T("do.ninjutsu", 2), 12, 70, 51),
+        new Binding("l1", Lang.T("do.lock"), 9, 81, 1003), new Binding("l2", Lang.T("do.switch"), 10, 340, 49),
+        new Binding("start", "Start", 15, 257, 256), new Binding("select", "Select", 13, 258, 0), new Binding("l3", "L3", 16, 0, 0), new Binding("r3", "R3", 17, 0, 0),
+        new Binding("save_state", Lang.T("do.save"), 0, 294, 0), new Binding("load_state", Lang.T("do.load"), 0, 295, 0), new Binding("list_states", Lang.T("do.states"), 0, 296, 0),
+        new Binding("open_settings", Lang.T("do.settings"), 0, 297, 0),
         new Binding("move_up", Lang.T("move.up"), -1, 87, 0), new Binding("move_down", Lang.T("move.down"), -1, 83, 0), new Binding("move_left", Lang.T("move.left"), -1, 65, 0),
         new Binding("move_right", Lang.T("move.right"), -1, 68, 0),
         new Binding("camera_up", Lang.T("camera.up"), -1, 73, 0), new Binding("camera_down", Lang.T("camera.down"), -1, 75, 0),
-        new Binding("camera_left", Lang.T("camera.left"), -1, 74, 0), new Binding("camera_right", Lang.T("camera.right"), -1, 76, 0) };
+        new Binding("camera_left", Lang.T("camera.left"), -1, 74, 0), new Binding("camera_right", Lang.T("camera.right"), -1, 76, 0),
+        new Binding("up", Lang.T("key.up"), 1, 265, 0), new Binding("down", Lang.T("key.down"), 3, 264, 0), new Binding("left", Lang.T("key.left"), 4, 263, 0),
+        new Binding("right", Lang.T("key.right"), 2, 262, 0) };
     }
 
     protected override bool ShowWithoutActivation { get { return offscreen; } }
 
-    ComboBox language;
+    PaperChoice language;
 
     public MainForm(bool offscreen)
     {
@@ -673,20 +820,25 @@ class MainForm : Form
         installFolder = Directory.Exists(Path.Combine(home, "source")) ? home.TrimEnd('\\') : Installer.DefaultFolder();
         settings.Set("camera_mirror_x", null); // replaced by invert_x / invert_y
         settings.Set("camera_mirror_y", null);
+        settings.Set("volume", null); // the game has its own
 
         SuspendLayout();
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(860, 640);
+        AutoScaleMode = AutoScaleMode.None; // Place does it, for pages added later too
+        DoubleBuffered = true;
         Text = "Naruto: Uzumaki Chronicles 2";
         using (Stream icon = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("icon"))
             if (icon != null)
                 Icon = new Icon(icon);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        BackColor = Back;
         ForeColor = Fore;
-        Font = new Font("Segoe UI", 10f);
+        // On a small screen everything is a little smaller, so the window still fits.
+        using (Graphics g = CreateGraphics())
+            scale = g.DpiX / 96;
+        fit = Math.Min(1, Math.Min(Room.Width / (1210 * scale), Room.Height / (722 * scale)));
+        scale *= fit;
+        Font = new Font("Segoe UI", 10f * fit);
+        ClientSize = new Size((int)(1200 * scale), (int)(680 * scale));
         StartPosition = offscreen ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
         if (offscreen)
         {
@@ -694,18 +846,20 @@ class MainForm : Form
             ShowInTaskbar = false;
         }
 
-        Controls.Add(new Label { Text = "NARUTO", Font = new Font("Segoe UI", 24f, FontStyle.Bold), ForeColor = Accent, AutoSize = true, Location = new Point(24, 14) });
-        Controls.Add(new Label { Text = "Uzumaki Chronicles 2", Font = new Font("Segoe UI", 12f), ForeColor = Dim, AutoSize = true, Location = new Point(30, 62) });
+        LoadPicture();
         AddPages();
         SelectTab(0);
         ResumeLayout();
 
         LoadAll();
         RefreshGame();
-        Pad.Start(bin);
-        padTimer.Interval = 100;
-        padTimer.Tick += delegate { ShowPad(Pad.Poll()); };
+        Pad.First = settings.Get("player1_pad") ?? "";
+        if (!offscreen)
+            Pad.Start(bin); // checks must not touch the gamepad of somebody who is playing
+        padTimer.Interval = 50;
+        padTimer.Tick += delegate { ShowPad(); };
         padTimer.Start();
+        ShowPad();
         if (!offscreen)
         {
             Release.Clean(Application.ExecutablePath);
@@ -725,7 +879,43 @@ class MainForm : Form
         AddPage(Lang.T("tab.game"), BuildGamePage);
         AddPage(Lang.T("tab.picture"), BuildPicturePage);
         AddPage(Lang.T("tab.controls"), BuildControlsPage);
-        AddPage(Lang.T("tab.states"), BuildStatesPage);
+    }
+
+    void LoadPicture()
+    {
+        if (picture != null)
+        {
+            picture.Dispose();
+            background.Dispose();
+        }
+        picture = Look.Picture(bin);
+        background = Look.Background(picture, ClientSize, new Rectangle((int)(Sheet.X * scale), (int)(Sheet.Y * scale), (int)(Sheet.Width * scale), (int)(Sheet.Height * scale)));
+        BackgroundImage = background;
+        BackgroundImageLayout = ImageLayout.None;
+    }
+
+    // From points of a 96 dpi screen to this one. Letters grow with the screen by themselves.
+    void Place(Control control)
+    {
+        control.Scale(new SizeF(scale, scale));
+        if (fit < 1)
+            Shrink(control);
+        Controls.Add(control);
+    }
+
+    void Shrink(Control control)
+    {
+        foreach (Control inner in control.Controls)
+            Shrink(inner);
+        if (control.Tag as string == "font")
+            control.Font = new Font(control.Font.FontFamily, control.Font.Size * fit, control.Font.Style);
+    }
+
+    static T Letters<T>(T control, float size, FontStyle style) where T : Control
+    {
+        control.Font = new Font("Segoe UI", size, style);
+        control.Tag = "font";
+        return control;
     }
 
     // Builds the pages again, in another language.
@@ -740,6 +930,7 @@ class MainForm : Form
         tabs.Clear();
         pages.Clear();
         loaders.Clear();
+        padCards.Clear();
         bindings = Bindings();
         AddPages();
         SelectTab(0);
@@ -764,30 +955,48 @@ class MainForm : Form
     void AddPage(string title, Action<Panel> build)
     {
         int index = pages.Count;
-        Button tab = MakeButton(title, 312 + index * 132, 34, 126, 40);
+        TabButton tab = Letters(new TabButton { Text = title }, 12f, FontStyle.Bold);
+        int width = TextRenderer.MeasureText(title, new Font("Segoe UI", 12f, FontStyle.Bold)).Width * 96 / (int)Math.Round(96 * scale / fit) + 36;
+        tab.Location = new Point(index == 0 ? Sheet.X : (int)Math.Round(tabs[index - 1].Right / scale) + 6, 20);
+        tab.Size = new Size(width, 42);
         tab.Click += delegate { SelectTab(index); };
-        Controls.Add(tab);
+        Place(tab);
         tabs.Add(tab);
-        Panel page = new Panel { Location = new Point(24, 100), Size = new Size(812, 516), BackColor = Panel1 };
+        Panel page = new PaperPage { Visible = false, Location = new Point(Sheet.X + 20, Sheet.Y + 16), Size = new Size(1100, 560), BackColor = Look.Paper };
         build(page);
-        Controls.Add(page);
+        Place(page);
         pages.Add(page);
     }
 
     public void SelectTab(int index)
     {
+        // The new page first, so that the background never shows between the two.
+        pages[index].BringToFront();
+        pages[index].Visible = true;
+        pages[index].Update();
         for (int i = 0; i < pages.Count; ++i)
         {
             pages[i].Visible = i == index;
-            tabs[i].BackColor = i == index ? Accent : Cell;
+            tabs[i].Chosen = i == index;
         }
     }
 
-    static Button MakeButton(string text, int x, int y, int width, int height)
+    static PaperButton MakeButton(string text, int x, int y, int width, int height)
     {
-        Button button = new Button { Text = text, Location = new Point(x, y), Size = new Size(width, height), FlatStyle = FlatStyle.Flat, BackColor = Cell, ForeColor = Fore };
-        button.FlatAppearance.BorderSize = 0;
-        return button;
+        return new PaperButton { Text = text, Location = new Point(x, y), Size = new Size(width, height), BackColor = Cell, ForeColor = Fore };
+    }
+
+    static Label MakeTitle(string text, int x, int y, int width)
+    {
+        return Letters(new Label { Text = text, Location = new Point(x, y), Size = new Size(width, 30), ForeColor = Title }, 13f, FontStyle.Bold);
+    }
+
+    PadCard AddPadCard(Panel page, int x, int y, int width, int height, string missing)
+    {
+        PadCard card = new PadCard { Location = new Point(x, y), Size = new Size(width, height), Missing = Lang.T(missing), Connected = Lang.T("pad.connected") };
+        page.Controls.Add(card);
+        padCards.Add(card);
+        return card;
     }
 
     static Label MakeLabel(string text, int x, int y, int width, Color color)
@@ -814,32 +1023,21 @@ class MainForm : Form
 
     void AddCheck(Panel page, int x, int y, string text, string key, bool standard)
     {
-        CheckBox box = new CheckBox { Text = text, Location = new Point(x, y), Size = new Size(370, 28) };
-        box.CheckedChanged += delegate { Store(key, box.Checked ? "1" : "0"); };
+        PaperCheck box = new PaperCheck { Text = text, Location = new Point(x, y), Size = new Size(400, 28) };
+        box.CheckedChanged += delegate { Store(Own(key), box.Checked ? "1" : "0"); };
         page.Controls.Add(box);
-        loaders.Add(delegate { box.Checked = settings.Int(key, standard ? 1 : 0) != 0; });
+        loaders.Add(delegate { box.Checked = settings.Int(Own(key), standard ? 1 : 0) != 0; });
     }
 
-    static ComboBox MakeChoice(int x, int y, int width)
+    static PaperChoice MakeChoice(int x, int y, int width)
     {
-        ComboBox box = new ComboBox { Location = new Point(x, y), Size = new Size(width, 28), DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Cell, ForeColor = Fore };
-        box.DrawMode = DrawMode.OwnerDrawFixed;
-        box.ItemHeight = 22;
-        box.DrawItem += delegate(object sender, DrawItemEventArgs e)
-        {
-            bool hot = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-            using (SolidBrush brush = new SolidBrush(hot ? Accent : Cell))
-                e.Graphics.FillRectangle(brush, e.Bounds);
-            if (e.Index >= 0)
-                TextRenderer.DrawText(e.Graphics, box.Items[e.Index].ToString(), box.Font, e.Bounds, Fore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-        };
-        return box;
+        return new PaperChoice { Location = new Point(x, y), Size = new Size(width, 30) };
     }
 
-    ComboBox AddChoice(Panel page, int y, string text, Choice[] choices, Func<string> read, Action<string> write)
+    void AddChoice(Panel page, int y, string text, Choice[] choices, Func<string> read, Action<string> write)
     {
-        page.Controls.Add(MakeLabel(text, 28, y, 236, Fore));
-        ComboBox box = MakeChoice(270, y, 420);
+        page.Controls.Add(MakeLabel(text, 28, y + 3, 260, Fore));
+        PaperChoice box = MakeChoice(300, y, 560);
         box.Items.AddRange(choices);
         box.SelectedIndexChanged += delegate { if (!loading) write(((Choice)box.SelectedItem).Value); };
         page.Controls.Add(box);
@@ -854,26 +1052,27 @@ class MainForm : Form
             }
             box.SelectedItem = found;
         });
-        return box;
     }
 
-    void AddSlider(Panel page, int x, int y, string text, string key, int max, int standard)
+    Control[] AddSlider(Panel page, int x, int y, string text, string key, int max, int standard)
     {
-        page.Controls.Add(MakeLabel(text, x, y, 150, Fore));
-        TrackBar bar = new TrackBar { Location = new Point(x + 150, y - 4), Size = new Size(170, 40), Maximum = max, TickStyle = TickStyle.None, BackColor = Panel1 };
-        Label value = MakeLabel("", x + 324, y, 60, Dim);
+        Label title = MakeLabel(text, x, y, 190, Fore);
+        page.Controls.Add(title);
+        PaperSlider bar = new PaperSlider { Location = new Point(x + 190, y), Size = new Size(260, 24), Maximum = max, AccessibleName = text };
+        Label value = MakeLabel("", x + 460, y, 60, Dim);
         bar.ValueChanged += delegate
         {
             value.Text = bar.Value + " %";
-            Store(key, bar.Value.ToString());
+            Store(Own(key), bar.Value.ToString());
         };
         page.Controls.Add(bar);
         page.Controls.Add(value);
         loaders.Add(delegate
         {
-            bar.Value = Math.Max(0, Math.Min(max, settings.Int(key, standard)));
+            bar.Value = settings.Int(Own(key), standard);
             value.Text = bar.Value + " %";
         });
+        return new Control[] { title, bar, value };
     }
 
     void LoadAll()
@@ -894,15 +1093,14 @@ class MainForm : Form
 
     void BuildGamePage(Panel page)
     {
-        status = new Label { Location = new Point(28, 24), Size = new Size(756, 60), ForeColor = Fore, Font = new Font("Segoe UI", 12f) };
-        play = MakeButton(Lang.T("play"), 28, 96, 300, 80);
-        play.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
-        play.BackColor = Accent;
+        status = Letters(new Label { Location = new Point(28, 12), Size = new Size(570, 54), ForeColor = Fore, AutoEllipsis = true }, 12f, FontStyle.Regular);
+        play = Letters(MakeButton(Lang.T("play"), 28, 74, 350, 84), 22f, FontStyle.Bold | FontStyle.Italic);
+        play.Main = true;
         play.Click += delegate { Play(); };
         page.Controls.Add(status);
         page.Controls.Add(play);
-        page.Controls.Add(MakeLabel(Lang.Code == "en" ? "Language" : Lang.T("language") + " / Language", 492, 96, 220, Dim));
-        language = MakeChoice(492, 122, 220);
+        page.Controls.Add(MakeLabel(Lang.Code == "en" ? "Language" : Lang.T("language") + " / Language", 400, 76, 198, Dim));
+        language = MakeChoice(400, 104, 198);
         language.Items.AddRange(Lang.All);
         language.SelectedItem = language.Items.Cast<Choice>().First(c => c.Value == Lang.Code);
         language.SelectionChangeCommitted += delegate
@@ -913,22 +1111,27 @@ class MainForm : Form
         };
         page.Controls.Add(language);
 
-        updateText = MakeLabel("", 28, 184, 456, Fore);
-        updateButton = MakeButton("", 492, 180, 220, 32);
-        updateButton.BackColor = Accent;
+        updateText = MakeLabel("", 28, 174, 336, Fore);
+        updateButton = MakeButton("", 378, 170, 220, 34);
+        updateButton.Hot = true;
         updateButton.Click += delegate { if (update != null) GetUpdate(); else Install(null, home); };
         page.Controls.Add(updateText);
         page.Controls.Add(updateButton);
 
-        page.Controls.Add(new Label { Text = Lang.T(Installing ? "install.title" : "prepare.title"), Location = new Point(28, Installing ? 196 : 220), Size = new Size(756, 30), Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Accent });
-        page.Controls.Add(new Label
+        page.Controls.Add(MakeTitle(Lang.T(Installing ? "install.title" : "prepare.title"), 28, 218, 570));
+        page.Controls.Add(new Label { Text = Lang.T(Installing ? "install.text" : "prepare.text"), Location = new Point(28, 250), Size = new Size(576, 86), ForeColor = Dim });
+        fromIso = MakeButton(Lang.T("prepare.iso"), 28, 344, 182, 42);
+        fromFolder = MakeButton(Lang.T("prepare.folder"), 222, 344, 182, 42);
+        PaperButton existing = MakeButton(Lang.T("prepare.existing"), 416, 344, 182, 42);
+        Panel photo = new Panel { Location = new Point(640, 0), Size = new Size(440, 526), BackColor = Look.Paper };
+        photo.Paint += delegate(object sender, PaintEventArgs e) { Look.Photo(e.Graphics, picture, photo.ClientRectangle); };
+        page.Controls.Add(photo);
+        if (!Installing)
         {
-            Text = Lang.T(Installing ? "install.text" : "prepare.text"),
-            Location = new Point(28, Installing ? 230 : 254), Size = new Size(756, Installing ? 76 : 48), ForeColor = Dim
-        });
-        fromIso = MakeButton(Lang.T("prepare.iso"), 28, 312, 220, 44);
-        fromFolder = MakeButton(Lang.T("prepare.folder"), 260, 312, 220, 44);
-        Button existing = MakeButton(Lang.T("prepare.existing"), 492, 312, 220, 44);
+            PaperButton choose = MakeButton(Lang.T("picture.choose"), 770, 528, 180, 30);
+            choose.Click += delegate { ChoosePicture(photo); };
+            page.Controls.Add(choose);
+        }
         fromIso.Click += delegate
         {
             using (OpenFileDialog dialog = new OpenFileDialog { Title = Lang.T("pick.iso"), Filter = Lang.T("pick.filter") + " (*.iso)|*.iso|" + Lang.T("pick.all") + "|*.*" })
@@ -952,22 +1155,23 @@ class MainForm : Form
                 Store("game_folder", folder);
             RefreshGame();
         };
-        progress = new ProgressBar { Location = new Point(28, 384), Size = new Size(560, 24), Maximum = 1000, Visible = false };
-        cancel = MakeButton(Lang.T("cancel"), 604, 378, 108, 36);
+        progress = new ProgressBar { Location = new Point(28, 404), Size = new Size(446, 22), Maximum = 1000, Visible = false };
+        cancel = MakeButton(Lang.T("cancel"), 490, 398, 108, 34);
         cancel.Visible = false;
         cancel.Click += delegate { cancelWork = true; };
-        work = MakeLabel("", 28, 416, 684, Dim);
+        work = MakeLabel("", 28, 432, 570, Dim);
         page.Controls.AddRange(new Control[] { fromIso, fromFolder, existing, progress, cancel, work });
         if (!Installing)
         {
-            page.Controls.Add(MakeLabel(Lang.T("game.keys"), 28, 474, 756, Dim));
+            AddPadCard(page, 28, 466, 570, 54, "pad.missing");
+            page.Controls.Add(MakeLabel(Lang.T("game.keys"), 28, 530, 570, Dim));
             return;
         }
         existing.Visible = false;
-        shortcut = new CheckBox { Text = Lang.T("install.shortcut"), Location = new Point(28, 476), Size = new Size(320, 28), Checked = true };
-        upscalers = new CheckBox { Text = "DLSS + FSR (+750 MB)", Location = new Point(360, 476), Size = new Size(352, 28), Checked = true };
-        Label folderText = MakeLabel(Lang.T("install.folder", installFolder), 28, 446, 560, Fore);
-        Button change = MakeButton(Lang.T("install.change"), 604, 442, 108, 32);
+        shortcut = new PaperCheck { Text = Lang.T("install.shortcut"), Location = new Point(28, 508), Size = new Size(280, 28), Checked = true };
+        upscalers = new PaperCheck { Text = "DLSS + FSR (+750 MB)", Location = new Point(320, 508), Size = new Size(278, 28), Checked = true };
+        Label folderText = MakeLabel(Lang.T("install.folder", installFolder), 28, 470, 450, Fore);
+        PaperButton change = MakeButton(Lang.T("install.change"), 490, 466, 108, 32);
         change.Click += delegate
         {
             using (FolderBrowserDialog dialog = new FolderBrowserDialog { SelectedPath = Path.GetPathRoot(installFolder), ShowNewFolderButton = true })
@@ -978,6 +1182,23 @@ class MainForm : Form
                 }
         };
         page.Controls.AddRange(new Control[] { shortcut, upscalers, folderText, change });
+    }
+
+    void ChoosePicture(Control photo)
+    {
+        using (OpenFileDialog dialog = new OpenFileDialog { Title = Lang.T("picture.choose"), Filter = "PNG, JPG, BMP|*.png;*.jpg;*.jpeg;*.bmp" })
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            try { Look.Choose(dialog.FileName, bin); }
+            catch (Exception e)
+            {
+                Tell(Lang.T("work.failed", e.Message));
+                return;
+            }
+        }
+        LoadPicture();
+        photo.Invalidate();
     }
 
     string PickFolder(string text, string start)
@@ -994,7 +1215,6 @@ class MainForm : Form
         bool ready = Disc.IsReady(folder), program = File.Exists(exe);
         status.Text = Installing ? Lang.T("install.status") : !program ? Lang.T("status.missing") : ready ? Lang.T("status.ready") + "\n" + folder : Lang.T("status.first");
         play.Enabled = ready && program && !working;
-        play.BackColor = play.Enabled ? Accent : Cell;
         language.Enabled = fromIso.Enabled = fromFolder.Enabled = !working;
         progress.Visible = cancel.Visible = working;
         bool rebuild = update == null && program && Installer.NeedsRebuild(home) && Disc.IsReady(Path.Combine(home, "game"));
@@ -1234,6 +1454,13 @@ class MainForm : Form
                     }
                     Show();
                     WindowState = FormWindowState.Normal;
+                    try
+                    {
+                        settings.Reload(); // the controls can be changed in the game too
+                    }
+                    catch (IOException) { }
+                    Pad.Reseat(settings.Get("player1_pad") ?? "");
+                    LoadAll();
                     padTimer.Start();
                     if (code != 0)
                         Tell(Lang.T("error.crash", log));
@@ -1257,44 +1484,7 @@ class MainForm : Form
         }
     }
 
-    // ---- save states
-
-    void BuildStatesPage(Panel page)
-    {
-        page.Controls.Add(MakeLabel(Lang.T("states.intro"), 28, 20, 756, Fore));
-        int y = 56;
-        AddKeys(page, ref y, "F5", Lang.T("states.f5"));
-        AddKeys(page, ref y, "F6", Lang.T("states.f6"));
-        AddKeys(page, ref y, "F7", Lang.T("states.f7"));
-        page.Controls.Add(new Label { Text = Lang.T("states.menu"), Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = Accent, AutoSize = true, Location = new Point(28, y + 12) });
-        y += 48;
-        AddKeys(page, ref y, Lang.T("states.arrows.keys"), Lang.T("states.arrows"));
-        AddKeys(page, ref y, "F5", Lang.T("states.menu.f5"));
-        AddKeys(page, ref y, "Enter", Lang.T("states.menu.enter"));
-        AddKeys(page, ref y, Lang.T("states.back.keys"), Lang.T("states.back"));
-        page.Controls.Add(MakeLabel(Lang.T("states.note1"), 28, y + 10, 756, Dim));
-        page.Controls.Add(MakeLabel(Lang.T("states.note2"), 28, y + 36, 756, Dim));
-        page.Controls.Add(MakeLabel(Lang.T("states.note3"), 28, y + 62, 756, Dim));
-        Button folder = MakeButton(Lang.T("states.folder"), 28, 462, 220, 36);
-        folder.Click += delegate
-        {
-            string states = GameFolder() == null ? null : Path.Combine(GameFolder(), "savestates");
-            if (states != null && Directory.Exists(states))
-                Process.Start("explorer.exe", "\"" + states + "\"");
-            else
-                Tell(Lang.T("states.none"));
-        };
-        page.Controls.Add(folder);
-    }
-
-    static void AddKeys(Panel page, ref int y, string keys, string meaning)
-    {
-        page.Controls.Add(new Label { Text = keys, Location = new Point(28, y), Size = new Size(130, 30), BackColor = Cell, ForeColor = Fore, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
-        page.Controls.Add(new Label { Text = meaning, Location = new Point(176, y), Size = new Size(608, 30), ForeColor = Fore, TextAlign = ContentAlignment.MiddleLeft });
-        y += 36;
-    }
-
-    // ---- picture and sound
+    // ---- picture
 
     // Named after the screens they are made for. Inside, the game draws whole multiples of the PS2's 512 × 448 points,
     // at least as many lines as the screen has.
@@ -1308,10 +1498,10 @@ class MainForm : Form
     void BuildPicturePage(Panel page)
     {
         Rectangle screen = Screen.PrimaryScreen.Bounds;
-        AddCheck(page, 28, 24, Lang.T("picture.fullscreen"), "fullscreen", false);
-        AddCheck(page, 420, 24, Lang.T("picture.fps"), "show_fps", false);
-        AddCheck(page, 28, 58, Lang.T("picture.cutscenes"), "cutscenes_30fps", true);
-        AddChoice(page, 94, Lang.T("shape"), new[] {
+        AddCheck(page, 28, 20, Lang.T("picture.fullscreen"), "fullscreen", false);
+        AddCheck(page, 460, 20, Lang.T("picture.fps"), "show_fps", false);
+        AddCheck(page, 28, 54, Lang.T("picture.cutscenes"), "cutscenes_30fps", true);
+        AddChoice(page, 100, Lang.T("shape"), new[] {
             new Choice(Lang.T("shape.wide"), "wide"), new Choice(Lang.T("shape.original"), "original"), new Choice(Lang.T("shape.stretch"), "stretch") },
             delegate { return settings.Int("widescreen", 1) != 0 ? "wide" : settings.Int("stretch", 0) != 0 ? "stretch" : "original"; },
             delegate(string value)
@@ -1320,7 +1510,7 @@ class MainForm : Form
                 Store("stretch", value == "stretch" ? "1" : "0");
             });
 
-        AddChoice(page, 132, Lang.T("window.size"), new[] {
+        AddChoice(page, 142, Lang.T("window.size"), new[] {
             new Choice(Lang.T("window.auto"), ""), new Choice("1280 × 720", "1280x720"), new Choice("1600 × 900", "1600x900"),
             new Choice("1920 × 1080", "1920x1080"), new Choice("960 × 720", "960x720"), new Choice("1280 × 960", "1280x960"),
             new Choice("1440 × 1080", "1440x1080"), new Choice("1600 × 1200", "1600x1200") },
@@ -1331,9 +1521,9 @@ class MainForm : Form
                 Store("window_width", size.Length == 2 ? size[0] : null);
                 Store("window_height", size.Length == 2 ? size[1] : null);
             });
-        AddChoice(page, 180, Lang.T("scale"), Resolutions(screen),
+        AddChoice(page, 184, Lang.T("scale"), Resolutions(screen),
             delegate { return settings.Int("resolution_scale", 0).ToString(); }, delegate(string value) { Store("resolution_scale", value); });
-        AddChoice(page, 244, Lang.T("smooth"), new[] {
+        AddChoice(page, 226, Lang.T("smooth"), new[] {
             new Choice(Lang.T("smooth.monitor"), "0"), new Choice("60 fps", "60"), new Choice(Lang.T("smooth.free"), "1000"),
             new Choice(Lang.T("smooth.30"), "off") },
             delegate { return settings.Int("smooth", 1) == 0 ? "off" : settings.Int("fps_limit", 0).ToString(); },
@@ -1342,113 +1532,240 @@ class MainForm : Form
                 Store("smooth", value == "off" ? "0" : "1");
                 Store("fps_limit", value == "off" ? null : value);
             });
-        page.Controls.Add(MakeLabel(Lang.T("smooth.note"), 270, 274, 514, Dim));
-        AddSlider(page, 28, 306, Lang.T("volume"), "volume", 100, 100);
+        page.Controls.Add(MakeLabel(Lang.T("smooth.note"), 300, 260, 760, Dim));
 
-        page.Controls.Add(new Label { Text = Lang.T("upscaler.title"), Location = new Point(28, 344), Size = new Size(756, 30), Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Accent });
-        AddChoice(page, 380, Lang.T("upscaler"), new[] {
+        page.Controls.Add(MakeTitle(Lang.T("upscaler.title"), 28, 312, 700));
+        AddChoice(page, 354, Lang.T("upscaler"), new[] {
             new Choice(Lang.T("upscaler.off"), "off"), new Choice(Lang.T("upscaler.fsr"), "fsr"), new Choice(Lang.T("upscaler.dlss"), "dlss") },
             delegate { return settings.Get("upscaler") ?? "off"; }, delegate(string value) { Store("upscaler", value == "off" ? null : value); });
-        AddChoice(page, 418, Lang.T("quality"), new[] {
+        AddChoice(page, 396, Lang.T("quality"), new[] {
             new Choice(Lang.T("quality.quality"), "quality"), new Choice(Lang.T("quality.balanced"), "balanced"), new Choice(Lang.T("quality.performance"), "performance") },
             delegate { return settings.Get("upscaler_quality") ?? "performance"; }, delegate(string value) { Store("upscaler_quality", value); });
-        Label note = MakeLabel(Lang.T("upscaler.note"), 270, 446, 526, Dim);
-        note.Height = 40;
+        Label note = MakeLabel(Lang.T("upscaler.note"), 300, 432, 700, Dim);
+        note.Height = 44;
         page.Controls.Add(note);
-        page.Controls.Add(MakeLabel(Lang.T("picture.restart"), 28, 488, 756, Dim));
+        page.Controls.Add(MakeLabel(Lang.T("picture.restart"), 28, 520, 756, Dim));
     }
 
     // ---- controls
 
     void BuildControlsPage(Panel page)
     {
-        padStatus = MakeLabel(Lang.T("pad.status", Lang.T("pad.none")), 28, 10, 480, Dim);
-        page.Controls.Add(padStatus);
-        Button reset = MakeButton(Lang.T("controls.reset"), 634, 8, 150, 30);
+        firstOnly.Clear();
+        for (int i = 0; i < 2; ++i)
+        {
+            int player = i;
+            players[i] = MakeButton(Lang.T("controls.player", i + 1), 20 + i * 112, 6, 106, 34);
+            players[i].Click += delegate { SetPlayer(player); };
+            page.Controls.Add(players[i]);
+        }
+        ownPad = AddPadCard(page, 250, 0, 298, 46, "pad.none");
+        hint = MakeLabel(Lang.T("controls.hint"), 570, 10, 350, Dim);
+        page.Controls.Add(hint);
+        swap = MakeButton("", 558, 6, 178, 34);
+        swap.Visible = swapShown = false;
+        swap.Click += delegate
+        {
+            Pad.Swap();
+            if (Pad.Name(0) == null && KeyboardOwner == 1)
+                Store("keyboard_player", null); // or the first player would be left with nothing
+            LoadAll();
+            ShowPad();
+        };
+        page.Controls.Add(swap);
+        keyboard = MakeButton("", 742, 6, 182, 34);
+        keyboard.Visible = false;
+        keyboard.Click += delegate
+        {
+            int to = 1 - KeyboardOwner;
+            if (to == 1 && Pad.Name(0) == null)
+                Pad.Swap(); // the first player has to have something to play with
+            Store("keyboard_player", to == 1 ? "2" : null);
+            SetPlayer(to);
+        };
+        page.Controls.Add(keyboard);
+        PaperButton reset = MakeButton(Lang.T("controls.reset"), 930, 6, 154, 34);
         reset.Click += delegate
         {
             foreach (Binding b in bindings)
             {
-                settings.Set("key_" + b.Name, null);
-                Store("pad_" + b.Name, null);
+                if (Pad.Player != 0 && OfWindow(b.Name))
+                    continue;
+                settings.Set(Own("key_" + b.Name), null);
+                settings.Set(Own("key2_" + b.Name), null);
+                Store(Own("pad_" + b.Name), null);
             }
             LoadAll();
         };
         page.Controls.Add(reset);
-        for (int column = 0; column < 2; ++column)
+        for (int side = 0; side < 2; ++side)
         {
-            int x = column == 0 ? 28 : 414;
-            page.Controls.Add(MakeLabel(Lang.T("controls.button"), x, 42, 110, Dim));
-            page.Controls.Add(MakeLabel(Lang.T("keyboard"), x + 112, 42, 110, Dim));
-            page.Controls.Add(MakeLabel(Lang.T("pad"), x + 238, 42, 110, Dim));
+            int x = side == 0 ? 20 : 556;
+            page.Controls.Add(MakeLabel(Lang.T("controls.main"), x + 152, 52, 122, Dim));
+            page.Controls.Add(MakeLabel(Lang.T("controls.second"), x + 278, 52, 122, Dim));
+            page.Controls.Add(MakeLabel(Lang.T("pad"), x + 404, 52, 122, Dim));
         }
         for (int i = 0; i < bindings.Length; ++i)
         {
             Binding b = bindings[i];
-            int x = i < 12 ? 28 : 414, y = 68 + i % 12 * 29;
-            page.Controls.Add(MakeLabel(b.Label, x, y, 112, Fore));
-            b.KeyCell = MakeButton("", x + 112, y, 122, 26);
-            b.KeyCell.Font = new Font("Segoe UI", 8.5f);
-            b.KeyCell.Click += delegate { AskKey(b); };
-            page.Controls.Add(b.KeyCell);
+            int x = i < 16 ? 20 : 556, y = 78 + i % 16 * 29;
+            b.Title = MakeLabel(b.Label, x, y + 2, 150, Fore);
+            page.Controls.Add(b.Title);
+            for (int column = 0; column < 2; ++column)
+            {
+                int which = column;
+                b.KeyCells[column] = Letters(MakeButton("", x + 152 + column * 126, y, 122, 27), 9f, FontStyle.Regular);
+                b.KeyCells[column].Click += delegate { AskKey(b, which); };
+                page.Controls.Add(b.KeyCells[column]);
+            }
             if (b.DefaultPad < 0)
             {
-                page.Controls.Add(MakeLabel(b.Name.StartsWith("move") ? Lang.T("controls.left") : Lang.T("controls.right"), x + 242, y, 122, Dim));
+                page.Controls.Add(MakeLabel(b.Name.StartsWith("move") ? Lang.T("controls.left") : Lang.T("controls.right"), x + 408, y + 2, 118, Dim));
+                continue;
             }
-            else
-            {
-                b.PadCell = MakeButton("", x + 238, y, 132, 26);
-                b.PadCell.Font = new Font("Segoe UI", 8.5f);
-                b.PadCell.Click += delegate { AskPad(b); };
-                page.Controls.Add(b.PadCell);
-            }
+            b.PadCell = Letters(MakeButton("", x + 404, y, 122, 27), 9f, FontStyle.Regular);
+            b.PadCell.Click += delegate { AskPad(b); };
+            page.Controls.Add(b.PadCell);
+            if (OfWindow(b.Name))
+                firstOnly.AddRange(new Control[] { b.Title, b.KeyCells[0], b.KeyCells[1], b.PadCell });
         }
         loaders.Add(delegate
         {
             foreach (Binding b in bindings)
             {
-                b.Key = settings.Int("key_" + b.Name, b.DefaultKey);
-                b.Other = settings.Get("key_" + b.Name) == null ? b.DefaultOther : 0;
-                b.PadButton = settings.Int("pad_" + b.Name, b.DefaultPad);
+                KeysOf(b, Pad.Player).CopyTo(b.Keys, 0);
+                b.PadButton = settings.Int(Own("pad_" + b.Name), b.DefaultPad);
             }
+            for (int i = 0; i < 2; ++i)
+                players[i].Hot = i == Pad.Player;
+            foreach (Control control in firstOnly)
+                control.Visible = Pad.Player == 0;
+            foreach (Control control in ownerOnly)
+                control.Visible = Pad.Player == KeyboardOwner;
             ShowBindings();
         });
-        AddCheck(page, 28, 430, Lang.T("controls.invertx"), "invert_x", false);
-        AddCheck(page, 28, 462, Lang.T("controls.inverty"), "invert_y", false);
-        AddSlider(page, 414, 434, Lang.T("controls.deadzone"), "dead_zone", 50, 8);
-        page.Controls.Add(MakeLabel(Lang.T("controls.hint"), 414, 474, 380, Dim));
+        ownerOnly = AddSlider(page, 556, 451, Lang.T("controls.mouse"), "mouse_speed", 300, 100);
+        AddSlider(page, 556, 476, Lang.T("controls.deadzone"), "dead_zone", 50, 8);
+        AddCheck(page, 556, 501, Lang.T("controls.invertx"), "invert_x", false);
+        AddCheck(page, 556, 526, Lang.T("controls.inverty"), "invert_y", false);
     }
 
-    void ShowPad(string name)
+    readonly PaperButton[] players = new PaperButton[2];
+    readonly List<Control> firstOnly = new List<Control>(); // what only the first player has
+    Control[] ownerOnly = new Control[0]; // what goes with the mouse
+    PadCard ownPad;
+    Label hint;
+    PaperButton swap, keyboard;
+    bool swapShown;
+    string shownPad = "?";
+
+    // Whose the keyboard and the mouse are. That player's keys have the plain names, the other one's start with "p2_"; gamepad
+    // buttons and sticks go by the player.
+    int KeyboardOwner { get { return settings.Int("keyboard_player", 1) == 2 ? 1 : 0; } }
+
+    string KeySet(int player) { return player == KeyboardOwner ? "" : "p2_"; }
+
+    // Keys of the program itself, not of a player.
+    static bool OfWindow(string name) { return name.EndsWith("_state") || name.EndsWith("_states") || name == "open_settings"; }
+
+    // The name of a setting of the player being set up.
+    string Own(string key)
     {
-        padStatus.Text = Lang.T("pad.status", name ?? Lang.T("pad.none"));
-        padStatus.ForeColor = name == null ? Dim : Accent;
+        if (OfWindow(key))
+            return key;
+        return Regex.IsMatch(key, "^key2?_") ? KeySet(Pad.Player) + key : Pad.Player == 1 && Regex.IsMatch(key, "^(pad_|dead_zone$|invert_)") ? "p2_" + key : key;
+    }
+
+    public void SetPlayer(int player)
+    {
+        Pad.Player = player;
+        LoadAll();
+        ShowPad();
+    }
+
+    // The keys the game uses for a row. The player without the keyboard has none until some are chosen.
+    int[] KeysOf(Binding b, int player)
+    {
+        string prefix = OfWindow(b.Name) ? "" : KeySet(player);
+        bool own = prefix != "" || settings.Get("key_" + b.Name) != null; // choosing the main key alone drops the standard second one
+        return new[] { settings.Int(prefix + "key_" + b.Name, prefix != "" ? 0 : b.DefaultKeys[0]), settings.Int(prefix + "key2_" + b.Name, own ? 0 : b.DefaultKeys[1]) };
+    }
+
+    void ShowPad()
+    {
+        Pad.Poll();
+        if (Pad.Any && Pad.First != (settings.Get("player1_pad") ?? ""))
+            Store("player1_pad", Pad.First);
+        string name = Pad.Name(Pad.Player), now = Pad.Brand + name;
+        if (now != shownPad)
+        {
+            shownPad = now;
+            ShowBindings(); // the names on the buttons differ
+        }
+        foreach (PadCard card in padCards)
+            card.PadName = card == ownPad ? name : Pad.Name(0);
+        foreach (Binding b in bindings)
+            if (b.PadCell != null)
+                b.PadCell.Hot = Pad.Holds(b.PadButton);
+        swap.Text = Pad.Two ? Lang.T("controls.swap") : Lang.T("controls.give", Pad.Name(0) == null ? 1 : 2);
+        keyboard.Text = Lang.T("controls.givekeys", 2 - KeyboardOwner);
+        if (swapShown != Pad.Any)
+        {
+            swapShown = Pad.Any;
+            swap.Visible = Pad.Any;
+        }
+        keyboard.Visible = Pad.Any || KeyboardOwner == 1;
+        hint.Visible = !Pad.Any && KeyboardOwner == 0;
     }
 
     void ShowBindings()
     {
+        string[] names = PadButtons.Names;
         foreach (Binding b in bindings)
         {
-            b.KeyCell.Text = b.Key == 0 ? "–" : b.Other == 0 ? Keys2.Name(b.Key) : Keys2.Name(b.Key) + " / " + Keys2.Name(b.Other);
+            for (int i = 0; i < 2; ++i)
+                b.KeyCells[i].Text = Keys2.Name(b.Keys[i]);
             if (b.PadCell != null)
-                b.PadCell.Text = b.PadButton > 0 && b.PadButton < PadButtons.Names.Length ? PadButtons.Names[b.PadButton] : "–";
+                b.PadCell.Text = b.PadButton > 0 && b.PadButton < names.Length ? names[b.PadButton] : "–";
         }
     }
 
-    void AskKey(Binding wanted)
+    void AskKey(Binding wanted, int column)
     {
-        using (AskForm ask = new AskForm(Lang.T("ask.key", wanted.Label), false))
+        using (AskForm ask = new AskForm(wanted.Label, false))
+            if (ask.ShowDialog(this) == DialogResult.OK)
+                Assign(wanted, column, ask.Result);
+    }
+
+    void Assign(Binding wanted, int column, int key)
+    {
+        foreach (Binding b in bindings)
         {
-            if (ask.ShowDialog(this) != DialogResult.OK)
-                return;
-            foreach (Binding b in bindings)
-            {
-                // One key does one thing. Writing key_... also drops the built-in second key.
-                bool main = b.Key == ask.Result, other = b.Other == ask.Result && b.Other != 0;
-                if (b != wanted && ask.Result != 0 && (main || other))
-                    Store("key_" + b.Name, (main ? b.Other : b.Key).ToString());
-            }
-            Store("key_" + wanted.Name, ask.Result.ToString());
+            // One key does one thing.
+            bool changed = b == wanted;
+            for (int i = 0; i < 2; ++i)
+                if (key != 0 && b.Keys[i] == key)
+                {
+                    b.Keys[i] = 0;
+                    changed = true;
+                }
+            if (b == wanted)
+                b.Keys[column] = key;
+            if (!changed)
+                continue;
+            settings.Set(Own("key_" + b.Name), b.Keys[0].ToString());
+            Store(Own("key2_" + b.Name), b.Keys[1].ToString());
+        }
+        // The other player gives the key up too.
+        int other = 1 - Pad.Player;
+        foreach (Binding b in bindings)
+        {
+            int[] keys = KeysOf(b, other);
+            if (OfWindow(b.Name) || key == 0 || Array.IndexOf(keys, key) < 0)
+                continue;
+            string prefix = KeySet(other);
+            settings.Set(prefix + "key_" + b.Name, (keys[0] == key ? 0 : keys[0]).ToString());
+            Store(prefix + "key2_" + b.Name, (keys[1] == key ? 0 : keys[1]).ToString());
         }
         LoadAll();
     }
@@ -1456,13 +1773,13 @@ class MainForm : Form
     void AskPad(Binding wanted)
     {
         padTimer.Stop();
-        using (AskForm ask = new AskForm(Lang.T("ask.pad", wanted.Label), true))
+        using (AskForm ask = new AskForm(wanted.Label, true))
             if (ask.ShowDialog(this) == DialogResult.OK)
             {
                 foreach (Binding b in bindings)
                     if (b != wanted && ask.Result != 0 && b.PadButton == ask.Result)
-                        Store("pad_" + b.Name, wanted.PadButton.ToString()); // they trade places
-                Store("pad_" + wanted.Name, ask.Result.ToString());
+                        Store(Own("pad_" + b.Name), wanted.PadButton.ToString()); // they trade places
+                Store(Own("pad_" + wanted.Name), ask.Result.ToString());
             }
         padTimer.Start();
         LoadAll();
@@ -1482,21 +1799,26 @@ class AskForm : Form
         this.forPad = forPad;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(440, forPad ? 190 : 140);
+        ClientSize = new Size(480, 200);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = MinimizeBox = ShowInTaskbar = false;
-        Text = forPad ? Lang.T("pad") : Lang.T("keyboard");
-        BackColor = Color.FromArgb(34, 37, 46);
-        ForeColor = Color.White;
+        Text = forPad ? Lang.T("pad") : Lang.T("ask.keyboard");
+        BackColor = Look.Paper;
+        ForeColor = Look.Ink;
         Font = new Font("Segoe UI", 10f);
-        Controls.Add(new Label { Text = text, Location = new Point(20, 20), Size = new Size(400, 30), Font = new Font("Segoe UI", 12f) });
+        Label title = new Label { Text = text, Location = new Point(20, 18), Size = new Size(440, 30), Font = new Font("Segoe UI", 14f, FontStyle.Bold), ForeColor = Look.Title };
+        Label hint = new Label { Text = Lang.T(forPad ? "ask.pad" : "ask.key"), Location = new Point(20, 54), Size = new Size(440, 26) };
+        Controls.Add(title);
+        Controls.Add(hint);
+        if (!forPad)
+            foreach (Control area in new Control[] { this, title, hint })
+                area.MouseDown += delegate(object sender, MouseEventArgs e) { int button = Keys2.FromMouse(e.Button); if (button != 0) Finish(button); };
         if (forPad)
         {
-            Controls.Add(new Label { Text = Lang.T("ask.choose"), Location = new Point(20, 70), Size = new Size(100, 26) });
-            ComboBox list = new ComboBox { Location = new Point(124, 68), Size = new Size(296, 28), DropDownStyle = ComboBoxStyle.DropDownList };
-            for (int i = 1; i < PadButtons.Names.Length; ++i)
-                list.Items.Add(PadButtons.Names[i]);
+            Controls.Add(new Label { Text = Lang.T("ask.choose"), Location = new Point(20, 98), Size = new Size(110, 26) });
+            PaperChoice list = new PaperChoice { Location = new Point(134, 94), Size = new Size(326, 30) };
+            list.Items.AddRange(PadButtons.Names.Skip(1).ToArray());
             list.SelectionChangeCommitted += delegate { Finish(list.SelectedIndex + 1); };
             Controls.Add(list);
             timer.Interval = 30;
@@ -1511,13 +1833,13 @@ class AskForm : Form
             };
             timer.Start();
         }
-        AddButton(Lang.T("ask.unused"), 200, delegate { Finish(0); });
-        AddButton(Lang.T("cancel"), 316, delegate { DialogResult = DialogResult.Cancel; });
+        AddButton(Lang.T("ask.unused"), 216, delegate { Finish(0); });
+        AddButton(Lang.T("cancel"), 342, delegate { DialogResult = DialogResult.Cancel; });
     }
 
     void AddButton(string text, int x, EventHandler click)
     {
-        Button button = new Button { Text = text, Location = new Point(x, ClientSize.Height - 46), Size = new Size(108, 32), FlatStyle = FlatStyle.Flat, TabStop = false };
+        PaperButton button = new PaperButton { Text = text, Location = new Point(x, 150), Size = new Size(118, 34), BackColor = Look.Cell, ForeColor = Look.Ink, TabStop = false };
         button.Click += click;
         Controls.Add(button);
     }
