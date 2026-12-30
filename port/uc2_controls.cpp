@@ -177,6 +177,7 @@ namespace
             }
             if (!turned)
                 return;
+            GSSmooth::CameraTurns();
             put(rdram, at + kWanted, plus(target, turn(minus(get(rdram, at + kWanted), target), angle)));
             put(rdram, at + kIs, plus(lookedAt, turn(minus(get(rdram, at + kIs), lookedAt), angle)));
             put(rdram, at + kFrom, turn(get(rdram, at + kFrom), angle));
@@ -413,6 +414,17 @@ namespace
     void keepBeyond(uint8_t *rdram)
     {
         constexpr uint32_t kCutting = 0x552B00, kShowing = 0x552AC0;
+        // One saved before the picture was wide, or with the other shape chosen, shows the world of that shape.
+        static const bool wide = HostSettings::Bool("widescreen", true);
+        float across, down;
+        std::memcpy(&across, getMemPtr(rdram, kCutting), sizeof(across));
+        std::memcpy(&down, getMemPtr(rdram, kCutting + 20u), sizeof(down));
+        constexpr float kPlain = 0.76923f; // of the first to the second, on a 4:3 screen
+        if (const float is = down > 0.0f ? across / down : 0.0f; std::fabs(is - (wide ? kPlain : kPlain * kNarrower)) < 0.002f)
+        {
+            across = down * (wide ? kPlain * kNarrower : kPlain);
+            std::memcpy(getMemPtr(rdram, kCutting), &across, sizeof(across));
+        }
         float half;
         std::memcpy(&half, getMemPtr(rdram, kShowing), sizeof(half));
         if (half != 256.0f || beyond() == 0.0f)
@@ -806,8 +818,31 @@ namespace
         }
     }
 
+    // Two of the C library's functions, here with a double in a whole register. The arrow on the small map is turned by
+    // them; the runtime's own ones expect a float and left it pointing only up or to the side.
+    template <uint64_t (*Work)(uint64_t)>
+    void onDouble(uint8_t *, R5900Context *ctx, PS2Runtime *)
+    {
+        SET_GPR_U64(ctx, 2, Work(GPR_U64(ctx, 4)));
+        ctx->pc = GPR_U32(ctx, 31);
+    }
+    uint64_t arcTangent(uint64_t bits)
+    {
+        double value;
+        std::memcpy(&value, &bits, sizeof(value));
+        value = std::atan(value);
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    }
+    uint64_t withoutSign(uint64_t bits)
+    {
+        return bits & 0x7FFFFFFFFFFFFFFFull;
+    }
+
     void apply(PS2Runtime &runtime)
     {
+        (void)runtime.replaceFunction(0x116510u, onDouble<arcTangent>);
+        (void)runtime.replaceFunction(0x116A20u, onDouble<withoutSign>);
         mouse::apply(runtime);
         click::apply(runtime);
         marks::apply(runtime);

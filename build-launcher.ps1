@@ -33,7 +33,7 @@ if (-not $NoLauncher) {
     $exe = if ($Only) { $Only } else { New-Item -ItemType Directory -Force $out | Out-Null; "$out\Naruto UC2.exe" }
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /warn:4 /codepage:65001 `
         /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
-        /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll @resources "/win32icon:$PSScriptRoot\port\icon.ico" "/out:$exe" "$PSScriptRoot\launcher\Launcher.cs" "$PSScriptRoot\launcher\Installer.cs" "$PSScriptRoot\launcher\Look.cs"
+        /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll /r:Microsoft.VisualBasic.dll @resources "/win32icon:$PSScriptRoot\port\icon.ico" "/out:$exe" "$PSScriptRoot\launcher\Launcher.cs" "$PSScriptRoot\launcher\Installer.cs" "$PSScriptRoot\launcher\Look.cs"
     if ($LASTEXITCODE -ne 0) { throw 'The launcher did not build.' }
     if ($Only) { return }
 }
@@ -80,6 +80,8 @@ if (Test-Path "$fsr\PrebuiltSignedDLL\amd_fidelityfx_vk.dll") {
 }
 if (Test-Path "$dlss\bin\x64\sl.interposer.dll") {
     Copy-Over "$dlss\bin\x64\sl.interposer.dll", "$dlss\bin\x64\sl.common.dll", "$dlss\bin\x64\sl.dlss.dll", "$dlss\bin\x64\nvngx_dlss.dll", "$dlss\bin\x64\NvLowLatencyVk.dll" $bin
+    # Frame generation, which NVIDIA only allows together with Reflex.
+    Copy-Over "$dlss\bin\x64\sl.dlss_g.dll", "$dlss\bin\x64\nvngx_dlssg.dll", "$dlss\bin\x64\sl.reflex.dll", "$dlss\bin\x64\sl.pcl.dll" $bin
     Copy-Item "$dlss\bin\x64\reflex.license.txt" "$licences\Reflex.txt" -Force
     Copy-Item "$dlss\license.txt" "$licences\Streamline.txt" -Force
     Copy-Item "$dlss\bin\x64\nvngx_dlss.license.txt" "$licences\DLSS.txt" -Force

@@ -32,8 +32,8 @@ endif()
 
 target_sources(ps2EntryRunner PRIVATE ${GAME_UNITS} "${GEN}/register_functions.cpp")
 # Changes of this game's controls for PC.
-target_sources(ps2EntryRunner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_controls.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_pointer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_mouths.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_hints.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_test.cpp")
-set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_controls.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_pointer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_mouths.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_hints.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_test.cpp" TARGET_DIRECTORY ps2EntryRunner PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+target_sources(ps2EntryRunner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_controls.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_pointer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_mouths.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_hints.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_test.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_scenes.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_controls.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_pointer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_mouths.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_hints.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_test.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/port/uc2_scenes.cpp" TARGET_DIRECTORY ps2EntryRunner PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 # The icon.
 target_sources(ps2EntryRunner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/icon.rc")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/port/icon.rc" TARGET_DIRECTORY ps2EntryRunner PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/port")

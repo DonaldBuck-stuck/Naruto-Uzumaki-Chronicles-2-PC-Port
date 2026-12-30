@@ -118,6 +118,46 @@ static class Installer
             Release.Clean(target);
         }
         File.WriteAllText(Path.Combine(folder, "bin", "gameid.txt"), GameId); // last: the installation is complete
+        try { TakePicture(Path.Combine(folder, "bin"), game, cancelled); }
+        catch (Exception) { } // only an ornament; the game takes it itself when it is played
+    }
+
+    // The launcher shows the game's own title. The game goes there by itself, unseen and silent, takes the picture and ends.
+    public static bool TakePicture(string bin, string game, Func<bool> cancelled)
+    {
+        if (Look.NextPicture(bin, null) != null)
+            return true;
+        string settings = Path.Combine(bin, "title.ini");
+        File.WriteAllText(settings, "window_width=1280\r\nwindow_height=720\r\nresolution_scale=3\r\nfps_limit=60\r\ncheck_updates=0\r\n");
+        try
+        {
+            ProcessStartInfo info = new ProcessStartInfo(Path.Combine(bin, "ps2EntryRunner.exe"), "\"" + Path.Combine(game, Disc.Elf) + "\"")
+            {
+                WorkingDirectory = bin, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true
+            };
+            info.EnvironmentVariables["PS2X_TITLE_PICTURE"] = "1";
+            info.EnvironmentVariables["PS2X_HEADLESS"] = "1";
+            info.EnvironmentVariables["PS2X_NO_GAMEPAD"] = "1";
+            info.EnvironmentVariables["PS2X_SETTINGS"] = settings;
+            using (Process run = new Process { StartInfo = info })
+            {
+                run.OutputDataReceived += delegate { };
+                run.ErrorDataReceived += delegate { };
+                run.Start();
+                run.BeginOutputReadLine();
+                run.BeginErrorReadLine();
+                Stopwatch since = Stopwatch.StartNew();
+                while (!run.WaitForExit(200))
+                    if (cancelled() || since.Elapsed.TotalSeconds > 80)
+                    {
+                        run.Kill();
+                        run.WaitForExit(5000);
+                        break;
+                    }
+            }
+        }
+        finally { File.Delete(settings); }
+        return Look.PictureFile(bin) != null;
     }
 
     // Replaces the project's files. Downloaded tools and finished steps stay where they are.

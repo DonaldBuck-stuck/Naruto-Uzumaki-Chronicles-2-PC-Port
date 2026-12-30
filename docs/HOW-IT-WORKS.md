@@ -17,7 +17,7 @@ program relies on.
 |---|---|---|
 | Renderer | `gs_vulkan_raster`, `shaders/gs_raster.comp` | The graphics chip (GS) as a rasterizer in Vulkan compute shaders, at a higher resolution |
 | In-between pictures | `gs_smooth` | Matches triangles of two steps of the game and draws the steps in between |
-| Upscaling | `gs_upscaler` | DLSS and FSR, fed with motion vectors from the matched triangles |
+| Upscaling | `gs_upscaler` | DLSS and FSR, fed with motion vectors from the matched triangles; also their frame generation |
 | Save states | `ps2_save_state`, `game_menu` | The whole console in one file |
 | Window and input | `gs_vulkan_window`, `host_gamepad`, `ps2_pad` | Full screen, gamepads, remapping |
 

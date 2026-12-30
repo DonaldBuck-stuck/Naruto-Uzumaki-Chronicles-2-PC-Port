@@ -16,7 +16,7 @@ new runtime with a Vulkan renderer, smooth motion at the refresh rate of your mo
   in between, up to your monitor's refresh rate. The speed of the game does not change.
 - **High resolution.** The PS2's graphics chip is reproduced in Vulkan compute shaders and drawn at up to your monitor's resolution.
 - **16:9.** The camera shows more at the sides. The original 4:3 is still there.
-- **DLSS and FSR** (optional) for graphics cards that cannot keep up.
+- **DLSS and FSR** (optional) for graphics cards that cannot keep up, and **frame generation** (FSR on any card, DLSS on GeForce RTX 40 and newer).
 - **Mouse and keyboard, or a gamepad**, with remapping. The mouse turns the camera directly and works in every menu and on the world map. Running follows the analog stick and the camera smoothly.
 - **Two players**, each with their own gamepad and buttons: in duels, and with "2P JOIN!" in the story. Either of them can have the keyboard and mouse.
 - **The right buttons on the screen.** The game shows keys while you use the keyboard and mouse, and a gamepad's buttons as soon as you touch it.

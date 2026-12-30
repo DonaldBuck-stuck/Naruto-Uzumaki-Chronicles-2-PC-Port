@@ -80,6 +80,9 @@ static class Program
             }
             return 0;
         }
+        // --picture <bin> <game>: only the picture of the title.
+        if (args.Length == 3 && args[0] == "--picture")
+            return Installer.TakePicture(args[1], args[2], delegate { return false; }) ? 0 : 1;
         // --play starts the game straight away, without the window.
         bool direct = args.Length == 1 && args[0] == "--play";
         MainForm window = new MainForm(direct);
@@ -766,7 +769,11 @@ class MainForm : Form
     static Size Room = Screen.PrimaryScreen.WorkingArea.Size;
     float scale = 1, fit = 1;
     Bitmap picture, background;
-    string pictureFile;
+    string pictureFile, newestScene;
+    PaperButton dropPicture;
+    Control[] preparing = new Control[0], whenReady = new Control[0]; // what is there until the game is ready, and after that
+    Label[] overview;
+    bool prepareAgain;
 
     readonly string bin, exe;
     readonly Settings settings;
@@ -847,7 +854,7 @@ class MainForm : Form
             ShowInTaskbar = false;
         }
 
-        LoadPicture();
+        LoadPicture(null);
         AddPages();
         SelectTab(0);
         ResumeLayout();
@@ -867,13 +874,7 @@ class MainForm : Form
             Shown += delegate { LookForUpdate(); };
         }
         // The game may have taken a picture meanwhile.
-        Activated += delegate
-        {
-            if (Look.PictureFile(bin) == pictureFile)
-                return;
-            LoadPicture();
-            Invalidate(true);
-        };
+        Activated += delegate { RenewPicture(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             if (!working)
@@ -890,15 +891,48 @@ class MainForm : Form
         AddPage(Lang.T("tab.controls"), BuildControlsPage);
     }
 
-    void LoadPicture()
+    void RenewPicture()
+    {
+        string own = Look.PictureFile(bin);
+        bool gone = pictureFile != null && !File.Exists(pictureFile), first = pictureFile == null && own != null;
+        if (Look.IsOwn(own) ? own == pictureFile : !gone && !first && NewestScene() == newestScene)
+            return;
+        // What the game has just taken is shown first.
+        LoadPicture(Look.IsOwn(own) || NewestScene() == newestScene ? null : NewestScene());
+        Invalidate(true);
+    }
+
+    string NewestScene() { return Look.Scenes(bin).LastOrDefault(); }
+
+    // To the bin of the desktop: it can be taken back from there.
+    void DropPicture()
+    {
+        try
+        {
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(pictureFile, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+        }
+        catch (Exception e)
+        {
+            Tell(Lang.T("work.failed", e.Message));
+            return;
+        }
+        LoadPicture(null);
+        Invalidate(true);
+    }
+
+    // null: any of them.
+    void LoadPicture(string file)
     {
         if (picture != null)
         {
             picture.Dispose();
             background.Dispose();
         }
-        pictureFile = Look.PictureFile(bin);
-        picture = Look.Picture(bin);
+        pictureFile = file ?? Look.NextPicture(bin, pictureFile);
+        newestScene = NewestScene();
+        picture = Look.Picture(pictureFile);
+        if (dropPicture != null)
+            dropPicture.Visible = CanDrop();
         background = Look.Background(picture, ClientSize, new Rectangle((int)(Sheet.X * scale), (int)(Sheet.Y * scale), (int)(Sheet.Width * scale), (int)(Sheet.Height * scale)));
         BackgroundImage = background;
         BackgroundImageLayout = ImageLayout.None;
@@ -981,6 +1015,13 @@ class MainForm : Form
     public void SelectTab(int index)
     {
         // The new page first, so that the background never shows between the two.
+        if (index == 0)
+            RefreshOverview();
+        else if (prepareAgain && !working)
+        {
+            prepareAgain = false; // changed their mind
+            RefreshGame();
+        }
         pages[index].BringToFront();
         pages[index].Visible = true;
         pages[index].Update();
@@ -1128,8 +1169,10 @@ class MainForm : Form
         page.Controls.Add(updateText);
         page.Controls.Add(updateButton);
 
-        page.Controls.Add(MakeTitle(Lang.T(Installing ? "install.title" : "prepare.title"), 28, 218, 570));
-        page.Controls.Add(new Label { Text = Lang.T(Installing ? "install.text" : "prepare.text"), Location = new Point(28, 250), Size = new Size(576, 86), ForeColor = Dim });
+        Label prepareTitle = MakeTitle(Lang.T(Installing ? "install.title" : "prepare.title"), 28, 218, 570);
+        Label prepareText = new Label { Text = Lang.T(Installing ? "install.text" : "prepare.text"), Location = new Point(28, 250), Size = new Size(576, 86), ForeColor = Dim };
+        page.Controls.Add(prepareTitle);
+        page.Controls.Add(prepareText);
         fromIso = MakeButton(Lang.T("prepare.iso"), 28, 344, 182, 42);
         fromFolder = MakeButton(Lang.T("prepare.folder"), 222, 344, 182, 42);
         PaperButton existing = MakeButton(Lang.T("prepare.existing"), 416, 344, 182, 42);
@@ -1138,9 +1181,13 @@ class MainForm : Form
         page.Controls.Add(photo);
         if (!Installing)
         {
-            PaperButton choose = MakeButton(Lang.T("picture.choose"), 770, 528, 180, 30);
+            PaperButton choose = MakeButton(Lang.T("picture.choose"), 680, 528, 180, 30);
             choose.Click += delegate { ChoosePicture(photo); };
             page.Controls.Add(choose);
+            dropPicture = MakeButton(Lang.T("picture.drop"), 870, 528, 170, 30);
+            dropPicture.Click += delegate { DropPicture(); };
+            dropPicture.Visible = CanDrop();
+            page.Controls.Add(dropPicture);
         }
         fromIso.Click += delegate
         {
@@ -1162,7 +1209,10 @@ class MainForm : Form
             if (!Disc.IsReady(folder))
                 Tell(Lang.T("pick.notready"));
             else
+            {
+                prepareAgain = false;
                 Store("game_folder", folder);
+            }
             RefreshGame();
         };
         progress = new ProgressBar { Location = new Point(28, 404), Size = new Size(446, 22), Maximum = 1000, Visible = false };
@@ -1171,8 +1221,10 @@ class MainForm : Form
         cancel.Click += delegate { cancelWork = true; };
         work = MakeLabel("", 28, 432, 570, Dim);
         page.Controls.AddRange(new Control[] { fromIso, fromFolder, existing, progress, cancel, work });
+        preparing = new Control[] { prepareTitle, prepareText, fromIso, fromFolder, existing };
         if (!Installing)
         {
+            BuildOverview(page);
             AddPadCard(page, 28, 466, 570, 54, "pad.missing");
             page.Controls.Add(MakeLabel(Lang.T("game.keys"), 28, 530, 570, Dim));
             return;
@@ -1194,6 +1246,45 @@ class MainForm : Form
         page.Controls.AddRange(new Control[] { shortcut, upscalers, folderText, change });
     }
 
+    // Once the game is ready: how it is going to run, and the way back to preparing it.
+    void BuildOverview(Panel page)
+    {
+        List<Control> all = new List<Control>();
+        all.Add(MakeTitle(Lang.T("ready.title"), 28, 218, 570));
+        string[] names = { "scale", "upscaler", "generation", "smooth" };
+        overview = new Label[names.Length];
+        for (int i = 0; i < names.Length; ++i)
+        {
+            all.Add(MakeLabel(Lang.T(names[i]), 28, 256 + i * 30, 230, Dim));
+            all.Add(overview[i] = MakeLabel("", 262, 256 + i * 30, 340, Fore));
+        }
+        PaperButton change = MakeButton(Lang.T("ready.change"), 28, 390, 230, 36), again = MakeButton(Lang.T("ready.again"), 270, 390, 230, 36);
+        change.Click += delegate { SelectTab(1); };
+        again.Click += delegate { prepareAgain = true; RefreshGame(); };
+        all.Add(change);
+        all.Add(again);
+        whenReady = all.ToArray();
+        page.Controls.AddRange(whenReady);
+    }
+
+    static string Short(string text) { return text.Split(new[] { " – " }, StringSplitOptions.None)[0]; }
+
+    void RefreshOverview()
+    {
+        if (overview == null)
+            return;
+        Rectangle screen = Screen.PrimaryScreen.Bounds;
+        string size = settings.Int("resolution_scale", 0).ToString(), upscaler = (settings.Get("upscaler") ?? "off").ToUpperInvariant();
+        Choice drawn = Resolutions(screen).FirstOrDefault(c => c.Value == size);
+        overview[0].Text = size == "0" ? screen.Width + " × " + screen.Height : drawn != null ? drawn.Text : size;
+        bool smooth = settings.Int("smooth", 1) != 0, upscales = smooth && upscaler != "OFF";
+        overview[1].Text = upscales ? upscaler + ", " + Short(Lang.T("quality." + (settings.Get("upscaler_quality") ?? "performance"))) : Lang.T("upscaler.off");
+        string generation = (settings.Get("frame_generation") ?? "off").ToUpperInvariant();
+        overview[2].Text = upscales && generation != "OFF" ? generation : Lang.T("upscaler.off");
+        int limit = settings.Int("fps_limit", 0);
+        overview[3].Text = !smooth ? "30 fps" : limit <= 0 ? Short(Lang.T("smooth.monitor")) : limit >= 1000 ? Lang.T("smooth.free") : limit + " fps";
+    }
+
     void ChoosePicture(Control photo)
     {
         using (OpenFileDialog dialog = new OpenFileDialog { Title = Lang.T("picture.choose"), Filter = "PNG, JPG, BMP|*.png;*.jpg;*.jpeg;*.bmp" })
@@ -1207,9 +1298,12 @@ class MainForm : Form
                 return;
             }
         }
-        LoadPicture();
+        LoadPicture(null);
         photo.Invalidate();
     }
+
+    // The picture of the title comes back by itself; it can only make room for others.
+    bool CanDrop() { return Look.IsOwn(pictureFile) || pictureFile != null && Look.Scenes(bin).Length > 0; }
 
     string PickFolder(string text, string start)
     {
@@ -1227,6 +1321,15 @@ class MainForm : Form
         play.Enabled = ready && program && !working;
         language.Enabled = fromIso.Enabled = fromFolder.Enabled = !working;
         progress.Visible = cancel.Visible = working;
+        if (!Installing)
+        {
+            bool prepare = !ready || prepareAgain;
+            foreach (Control control in preparing)
+                control.Visible = prepare;
+            foreach (Control control in whenReady)
+                control.Visible = !prepare && !working;
+            RefreshOverview();
+        }
         bool rebuild = update == null && program && Installer.NeedsRebuild(home) && Disc.IsReady(Path.Combine(home, "game"));
         updateText.Visible = updateButton.Visible = update != null || rebuild;
         updateButton.Enabled = !working;
@@ -1302,6 +1405,7 @@ class MainForm : Form
             if (disc == null)
             {
                 RefreshGame();
+                RenewPicture();
                 work.Text = Lang.T("work.done");
                 return;
             }
@@ -1396,6 +1500,7 @@ class MainForm : Form
             {
                 working = false;
                 work.Text = done ? message : "";
+                prepareAgain = false;
                 if (done)
                     Store("game_folder", target);
                 RefreshGame();
@@ -1544,17 +1649,27 @@ class MainForm : Form
             });
         page.Controls.Add(MakeLabel(Lang.T("smooth.note"), 300, 260, 760, Dim));
 
-        page.Controls.Add(MakeTitle(Lang.T("upscaler.title"), 28, 312, 700));
-        AddChoice(page, 354, Lang.T("upscaler"), new[] {
+        page.Controls.Add(MakeTitle(Lang.T("upscaler.title"), 28, 296, 260));
+        AddChoice(page, 336, Lang.T("upscaler"), new[] {
             new Choice(Lang.T("upscaler.off"), "off"), new Choice(Lang.T("upscaler.fsr"), "fsr"), new Choice(Lang.T("upscaler.dlss"), "dlss") },
             delegate { return settings.Get("upscaler") ?? "off"; }, delegate(string value) { Store("upscaler", value == "off" ? null : value); });
-        AddChoice(page, 396, Lang.T("quality"), new[] {
+        AddChoice(page, 376, Lang.T("quality"), new[] {
             new Choice(Lang.T("quality.quality"), "quality"), new Choice(Lang.T("quality.balanced"), "balanced"), new Choice(Lang.T("quality.performance"), "performance") },
             delegate { return settings.Get("upscaler_quality") ?? "performance"; }, delegate(string value) { Store("upscaler_quality", value); });
-        Label note = MakeLabel(Lang.T("upscaler.note"), 300, 432, 700, Dim);
+        AddChoice(page, 416, Lang.T("preset"), new[] {
+            new Choice(Lang.T("preset.default"), ""), new Choice(Lang.T("preset.j"), "j"), new Choice(Lang.T("preset.k"), "k"),
+            new Choice(Lang.T("preset.l"), "l"), new Choice(Lang.T("preset.m"), "m") },
+            delegate { return settings.Get("upscaler_preset") ?? ""; }, delegate(string value) { Store("upscaler_preset", value == "" ? null : value); });
+        page.Controls.Add(MakeLabel(Lang.T("preset.note"), 870, 419, 200, Dim));
+        Label note = MakeLabel(Lang.T("upscaler.note"), 300, 452, 740, Dim);
         note.Height = 44;
         page.Controls.Add(note);
-        page.Controls.Add(MakeLabel(Lang.T("picture.restart"), 28, 520, 756, Dim));
+        AddChoice(page, 500, Lang.T("generation"), new[] {
+            new Choice(Lang.T("upscaler.off"), "off"), new Choice(Lang.T("generation.fsr"), "fsr"), new Choice(Lang.T("generation.dlss"), "dlss") },
+            delegate { return settings.Get("frame_generation") ?? "off"; }, delegate(string value) { Store("frame_generation", value == "off" ? null : value); });
+        Label more = MakeLabel(Lang.T("generation.note"), 300, 536, 740, Dim);
+        page.Controls.Add(more);
+        page.Controls.Add(MakeLabel(Lang.T("picture.restart"), 300, 302, 760, Dim));
     }
 
     // ---- controls

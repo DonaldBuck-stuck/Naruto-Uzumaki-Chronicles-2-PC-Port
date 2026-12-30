@@ -1,5 +1,6 @@
 // The look of the launcher: paper on a blue background, the player's picture as a photograph, and the controls.
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -122,15 +123,56 @@ static class Look
         return File.Exists(title) ? title : null;
     }
 
-    public static Bitmap Picture(string folder)
+    // The scenes of the story that the game has taken pictures of, the newest one last.
+    public static string[] Scenes(string folder)
     {
-        string file = PictureFile(folder);
+        string scenes = Path.Combine(folder, "scenes");
+        if (!Directory.Exists(scenes))
+            return new string[0];
+        string[] files = Directory.GetFiles(scenes, "scene-*.png");
+        Array.Sort(files, StringComparer.Ordinal);
+        return files;
+    }
+
+    static readonly Random any = new Random();
+
+    // Another one than was shown, unless the player has chosen one.
+    public static string NextPicture(string folder, string shown)
+    {
+        string first = PictureFile(folder);
+        if (IsOwn(first))
+            return first;
+        List<string> all = new List<string>(Scenes(folder));
+        if (first != null)
+            all.Add(first);
+        if (all.Count > 1)
+            all.Remove(shown);
+        return all.Count == 0 ? null : all[any.Next(all.Count)];
+    }
+
+    public static bool IsOwn(string file)
+    {
+        return file != null && Path.GetFileNameWithoutExtension(file) == "cover";
+    }
+
+    // The wide pictures of scenes are shown without their sides.
+    static Bitmap Middle(Image image)
+    {
+        int width = Math.Min(image.Width, image.Height * 4 / 3);
+        Bitmap middle = new Bitmap(width, image.Height);
+        using (Graphics g = Graphics.FromImage(middle))
+            g.DrawImage(image, new Rectangle(0, 0, width, image.Height), new Rectangle((image.Width - width) / 2, 0, width, image.Height), GraphicsUnit.Pixel);
+        return middle;
+    }
+
+    public static Bitmap Picture(string file)
+    {
         try
         {
             if (file != null)
                 using (MemoryStream bytes = new MemoryStream(File.ReadAllBytes(file))) // the file stays free
                 using (Image image = Image.FromStream(bytes))
-                    return new Bitmap(image);
+                    return Path.GetFileName(file).StartsWith("scene-") ? Middle(image) : new Bitmap(image);
         }
         catch (ArgumentException) { } // not a picture
         catch (IOException) { }
