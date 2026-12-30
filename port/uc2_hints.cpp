@@ -6,6 +6,7 @@
 #include "ps2_runtime_macros.h"
 #include "runtime/gs/gs_swap.h"
 #include "runtime/host_keys.h"
+#include "runtime/host_cover.h"
 #include "runtime/host_settings.h"
 
 #include <algorithm>
@@ -477,6 +478,14 @@ namespace
         const GSMarks::Shape &shape = place.shape;
         const float x = (shape.left + shape.right) * 0.5f, y = (shape.top + shape.bottom) * 0.5f;
         // Over a fight the second player's are on the right; the only Start there invites the second one.
+        constexpr uint32_t kTitle = 0x25E9D0u;
+        constexpr float kMiddleY = 374.5f;
+        const bool title = what >= kEnglish && shape.function == kTitle && shape.left >= 200.0f && std::fabs(y - kMiddleY) <= 4.0f;
+        if (title && HostCover::Prompt())
+            return true;
+        static const bool hints = HostSettings::Bool("key_hints", true);
+        if (!hints)
+            return false;
         constexpr uint32_t kFight = 0x268860u, kDuel = 0x2BB240u; // draw what stands over a fight
         const bool fight = shape.function == kFight || shape.function == kDuel || shape.function == 0u;
         const int player = fight && x > 256.0f ? 1 : 0;
@@ -504,10 +513,8 @@ namespace
             return false;
         if (what >= kEnglish)
         {
-            constexpr uint32_t kTitle = 0x25E9D0u;
-            constexpr float kMiddleY = 374.5f;
             const float middleX = pen.across() < 0.6f ? 410.0f : 376.0f;
-            if (shape.function != kTitle || shape.left < 200.0f || std::fabs(y - kMiddleY) > 4.0f)
+            if (!title)
                 return false;
             if (shape.left <= middleX && middleX < shape.right)
             {
@@ -523,7 +530,7 @@ namespace
 
     void apply(PS2Runtime &)
     {
-        if (HostSettings::Bool("key_hints", true))
+        if (HostSettings::Bool("key_hints", true) || HostCover::Missing())
             GSSwap::use(wanted, know, draw);
     }
 }

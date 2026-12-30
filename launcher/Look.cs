@@ -117,7 +117,9 @@ static class Look
         foreach (string kind in kinds)
             if (File.Exists(Path.Combine(folder, "cover" + kind)))
                 return Path.Combine(folder, "cover" + kind);
-        return null;
+        // The game takes one of its title, for who has not chosen any.
+        string title = Path.Combine(folder, "title.png");
+        return File.Exists(title) ? title : null;
     }
 
     public static Bitmap Picture(string folder)

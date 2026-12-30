@@ -1111,10 +1111,10 @@ index 9c734d8..5566bce 100644
  
      std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..9526175 100644
+index 1d95b1f..68d36c7 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -384,20 +384,62 @@ add_library(ps2_runtime STATIC
+@@ -384,20 +384,63 @@ add_library(ps2_runtime STATIC
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -1136,6 +1136,7 @@ index 1d95b1f..9526175 100644
 +    src/lib/ps2_save_state.cpp
 +    src/lib/host_recycle.cpp
 +    src/lib/host_crash.cpp
++    src/lib/host_cover.cpp
 +    src/lib/host_test.cpp
 +    src/lib/menu_canvas.cpp
 +    src/lib/game_menu.cpp
@@ -1177,7 +1178,7 @@ index 1d95b1f..9526175 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -577,6 +619,10 @@ endif()
+@@ -577,6 +620,10 @@ endif()
  # Work around WinAPI vs raylib symbol clash for CloseWindow on x64
  if(MSVC)
      target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE")
@@ -2483,6 +2484,29 @@ index 0000000..e4392a9
 +        std::atomic<uint64_t> &m_total;
 +        std::chrono::steady_clock::time_point m_start;
 +    };
++}
+diff --git a/ps2xRuntime/include/runtime/host_cover.h b/ps2xRuntime/include/runtime/host_cover.h
+new file mode 100644
+index 0000000..143c3e6
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/host_cover.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++struct Image;
++struct Rectangle;
++
++// A picture for the launcher, taken once from the game's own title: title.png beside the program. Only for who has none.
++namespace HostCover
++{
++    // Whether one is still to be taken.
++    bool Missing();
++    // From the game's side, whenever it draws the line that asks for a button: the title is there, whole. True while that
++    // line is to be left out, for the picture.
++    bool Prompt();
++    // From the window's thread: whether the picture on show is the one, and that picture. The place is the game's part of it.
++    bool WantsPicture();
++    void TakePicture(const Image &picture, const Rectangle &place);
 +}
 diff --git a/ps2xRuntime/include/runtime/host_crash.h b/ps2xRuntime/include/runtime/host_crash.h
 new file mode 100644
@@ -22726,6 +22750,138 @@ index 0000000..856f355
 +    VkBool32 opticalFlow;
 +};
 +#endif
+diff --git a/ps2xRuntime/src/lib/host_cover.cpp b/ps2xRuntime/src/lib/host_cover.cpp
+new file mode 100644
+index 0000000..df8548d
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host_cover.cpp
+@@ -0,0 +1,126 @@
++#include "runtime/host_cover.h"
++
++#include "raylib.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <future>
++#include <system_error>
++
++#ifdef _WIN32
++extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void *module, wchar_t *name, unsigned long size);
++#endif
++
++namespace
++{
++    enum State
++    {
++        kLooking,
++        kHiding, // the line is left out, and soon that is what the window shows
++        kDone
++    };
++    std::atomic<int> s_state{kLooking};
++    std::atomic<int64_t> s_first{0}, s_last{0}, s_hidden{0}; // when the line was drawn, and since when it is not
++
++    constexpr int64_t kSettled = 1000, kOnShow = 200, kGone = 100, kGiveUp = 1500; // milliseconds
++    constexpr int kWidest = 1280;
++
++    int64_t now()
++    {
++        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
++
++    std::filesystem::path folder()
++    {
++#ifdef _WIN32
++        wchar_t name[1024]; // not raylib's: a player's name may have letters that it cannot open
++        const unsigned long length = GetModuleFileNameW(nullptr, name, 1024);
++        if (length > 0 && length < 1024)
++            return std::filesystem::path(name).parent_path();
++#endif
++        return GetApplicationDirectory();
++    }
++
++    void savePicture(Image image)
++    {
++        if (image.width > kWidest)
++            ImageResize(&image, kWidest, std::max(1, image.height * kWidest / image.width));
++        int size = 0;
++        unsigned char *const bytes = ExportImageToMemory(image, ".png", &size);
++        UnloadImage(image);
++        if (bytes == nullptr)
++            return;
++        const std::filesystem::path to = folder() / "title.png", part = folder() / "title.png.new";
++        std::ofstream file(part, std::ios::binary);
++        file.write(reinterpret_cast<const char *>(bytes), size);
++        file.close();
++        MemFree(bytes);
++        std::error_code error;
++        if (file)
++            std::filesystem::rename(part, to, error);
++        if (!file || error)
++            std::filesystem::remove(part, error);
++    }
++}
++
++namespace HostCover
++{
++    bool Missing()
++    {
++        static const bool missing = []
++        {
++            std::error_code error;
++            for (const char *name : {"cover.png", "cover.jpg", "title.png"})
++                if (std::filesystem::exists(folder() / name, error))
++                    return false;
++            return true;
++        }();
++        return missing && s_state.load() != kDone;
++    }
++
++    bool Prompt()
++    {
++        if (!Missing())
++            return false;
++        const int64_t at = now();
++        if (at - s_last.exchange(at) > kGone) // it has just come up
++        {
++            s_first = at;
++            int before = kHiding;
++            s_state.compare_exchange_strong(before, kLooking);
++        }
++        if (s_state.load() == kLooking && at - s_first.load() >= kSettled)
++        {
++            s_hidden = at;
++            int before = kLooking;
++            s_state.compare_exchange_strong(before, kHiding);
++        }
++        if (s_state.load() == kHiding && at - s_hidden.load() > kGiveUp) // there are windows that give no pictures
++            s_state = kDone;
++        return s_state.load() == kHiding;
++    }
++
++    bool WantsPicture()
++    {
++        if (s_state.load() != kHiding)
++            return false;
++        const int64_t at = now();
++        return at - s_hidden.load() >= kOnShow && at - s_last.load() < kGone;
++    }
++
++    void TakePicture(const Image &picture, const Rectangle &place)
++    {
++        const float left = std::max(place.x, 0.0f), top = std::max(place.y, 0.0f);
++        const Rectangle part{left, top, std::min(place.width, static_cast<float>(picture.width) - left), std::min(place.height, static_cast<float>(picture.height) - top)};
++        s_state = kDone;
++        if (picture.data == nullptr || part.width < 1.0f || part.height < 1.0f)
++            return;
++        // On the side: it takes longer than a picture may.
++        static std::future<void> writing;
++        writing = std::async(std::launch::async, savePicture, ImageFromImage(picture, part));
++    }
++}
 diff --git a/ps2xRuntime/src/lib/host_crash.cpp b/ps2xRuntime/src/lib/host_crash.cpp
 new file mode 100644
 index 0000000..e71f96d
@@ -24985,11 +25141,12 @@ index 8590f14..de98755 100644
 +    return g_drawPointer.load(std::memory_order_acquire);
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..6fc2041 100644
+index e60e0ba..3947210 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,4 +1,11 @@
+@@ -1,4 +1,12 @@
  #include "ps2_runtime.h"
++#include "runtime/host_cover.h"
 +#include "runtime/host_settings.h"
 +#include "runtime/host_mouse.h"
 +#include "runtime/host_keys.h"
@@ -25000,7 +25157,7 @@ index e60e0ba..6fc2041 100644
  #include "ps2_log.h"
  #include "ps2_stubs.h"
  #include "ps2_syscalls.h"
-@@ -7,10 +14,14 @@
+@@ -7,10 +15,14 @@
  #include "runtime/gs/gs_frontend.h"
  #include "runtime/gs/gs_cpu_backend.h"
  #include "runtime/ee_scheduler.h"
@@ -25015,7 +25172,7 @@ index e60e0ba..6fc2041 100644
  #include "ps2_host_backend.h"
  #include "ps2_iop_host.h"
  #include "ps2_audio_stream.h"
-@@ -21,6 +32,7 @@
+@@ -21,6 +33,7 @@
  #include <fstream>
  #include <algorithm>
  #include <array>
@@ -25023,7 +25180,7 @@ index e60e0ba..6fc2041 100644
  #include <cstring>
  #include <limits>
  #include <chrono>
-@@ -91,10 +103,21 @@ struct ProgramHeader
+@@ -91,10 +104,21 @@ struct ProgramHeader
  
  namespace
  {
@@ -25046,7 +25203,7 @@ index e60e0ba..6fc2041 100644
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
      constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
-@@ -377,6 +400,19 @@ namespace
+@@ -377,6 +401,19 @@ namespace
      }
  }
  
@@ -25066,7 +25223,7 @@ index e60e0ba..6fc2041 100644
  static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-@@ -388,7 +424,6 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -388,7 +425,6 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      static uint32_t s_lastHeight = 0u;
      static bool s_hasUploadedFrame = false;
      static std::vector<uint8_t> s_scratch;
@@ -25074,7 +25231,7 @@ index e60e0ba..6fc2041 100644
  
      const uint64_t currentTick = rt->eeScheduler().currentVSyncTick();
      // PS2X_PERF_LOG=1 prints guest vblanks/s against host frames/s every 5 s, so a
-@@ -439,14 +474,14 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -439,14 +475,14 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              }
          }
      }
@@ -25091,7 +25248,7 @@ index e60e0ba..6fc2041 100644
      {
          outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
          outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
-@@ -459,14 +494,28 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -459,14 +495,28 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -25128,7 +25285,7 @@ index e60e0ba..6fc2041 100644
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
          outWidth = FB_WIDTH;
-@@ -529,28 +578,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -529,28 +579,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      s_lastWidth = width;
      s_lastHeight = height;
  
@@ -25160,7 +25317,7 @@ index e60e0ba..6fc2041 100644
      outWidth = width;
      outHeight = height;
      s_hasUploadedFrame = true;
-@@ -562,6 +592,7 @@ PS2Runtime::PS2Runtime()
+@@ -562,6 +593,7 @@ PS2Runtime::PS2Runtime()
      m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
  
      m_eeScheduler = std::make_unique<EeScheduler>(*this);
@@ -25168,7 +25325,7 @@ index e60e0ba..6fc2041 100644
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -582,7 +613,7 @@ PS2Runtime::PS2Runtime()
+@@ -582,7 +614,7 @@ PS2Runtime::PS2Runtime()
      m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
      m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
      m_guestHeapConfigured = false;
@@ -25177,7 +25334,7 @@ index e60e0ba..6fc2041 100644
      m_asyncCallbackStackTop = PS2_RAM_SIZE;
  }
  
-@@ -734,6 +765,20 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
+@@ -734,6 +766,20 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
      return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
  }
  
@@ -25198,7 +25355,7 @@ index e60e0ba..6fc2041 100644
  bool PS2Runtime::syncCoreSubsystems()
  {
      uint8_t *const rdram = m_memory.getRDRAM();
-@@ -750,8 +795,13 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -750,8 +796,13 @@ bool PS2Runtime::syncCoreSubsystems()
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
      m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
@@ -25213,7 +25370,7 @@ index e60e0ba..6fc2041 100644
      m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
                                   {
                                       R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-@@ -815,12 +865,33 @@ bool PS2Runtime::initialize(const char *title)
+@@ -815,12 +866,33 @@ bool PS2Runtime::initialize(const char *title)
  #if defined(PLATFORM_VITA)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
@@ -25250,7 +25407,7 @@ index e60e0ba..6fc2041 100644
          if (m_debugUiInitCallback)
          {
              m_debugUiInitCallback(*this, m_debugUiUserData);
-@@ -1055,8 +1126,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1055,8 +1127,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
      }
      {
          std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
@@ -25260,7 +25417,7 @@ index e60e0ba..6fc2041 100644
          m_asyncCallbackStackTop = PS2_RAM_SIZE;
      }
  
-@@ -1146,7 +1216,7 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1146,7 +1217,7 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
      {
          paths.hostRoot = paths.elfDirectory;
          paths.cdRoot = paths.elfDirectory;
@@ -25269,7 +25426,7 @@ index e60e0ba..6fc2041 100644
      }
  
      setIoPaths(paths);
-@@ -1172,6 +1242,122 @@ namespace
+@@ -1172,6 +1243,122 @@ namespace
      }
  }
  
@@ -25392,7 +25549,7 @@ index e60e0ba..6fc2041 100644
  bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
  {
      uint32_t slot = 0u;
-@@ -2109,6 +2295,12 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2109,6 +2296,12 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
      {
          return;
      }
@@ -25405,7 +25562,7 @@ index e60e0ba..6fc2041 100644
      if (base < m_asyncCallbackStackFloor)
      {
          std::cerr << "[runtime] stack range 0x" << std::hex << base << "-0x" << end
-@@ -2271,13 +2463,16 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+@@ -2271,13 +2464,16 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
      ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
      m_memory.writeIORegister(GIF_TADR, tadr);
      ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
@@ -25422,7 +25579,7 @@ index e60e0ba..6fc2041 100644
          drainCompletedDmacHandlers(rdram);
          return;
      }
-@@ -2468,7 +2663,11 @@ void PS2Runtime::run()
+@@ -2468,7 +2664,11 @@ void PS2Runtime::run()
      Texture2D frameTex = LoadTextureFromImage(blank);
      UnloadImage(blank);
  
@@ -25434,7 +25591,7 @@ index e60e0ba..6fc2041 100644
  
      // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
      // drawing on the game thread.
-@@ -2477,6 +2676,85 @@ void PS2Runtime::run()
+@@ -2477,6 +2677,85 @@ void PS2Runtime::run()
          if (!asyncSetting || asyncSetting[0] != '0')
          {
              auto backend = std::make_unique<GSCpuBackend>();
@@ -25520,7 +25677,7 @@ index e60e0ba..6fc2041 100644
              backend->SetAsync(true);
              backend->SetDisplayRegisters(&m_memory.gs());
              m_gs.setRasterBackend(std::move(backend));
-@@ -2488,6 +2766,7 @@ void PS2Runtime::run()
+@@ -2488,6 +2767,7 @@ void PS2Runtime::run()
          ThreadNaming::SetCurrentThreadName("GameThread");
          try
          {
@@ -25528,7 +25685,7 @@ index e60e0ba..6fc2041 100644
              m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
              m_eeScheduler->run();
              uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
-@@ -2504,6 +2783,10 @@ void PS2Runtime::run()
+@@ -2504,6 +2784,10 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -25539,7 +25696,7 @@ index e60e0ba..6fc2041 100644
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
-@@ -2543,27 +2826,266 @@ void PS2Runtime::run()
+@@ -2543,27 +2827,271 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -25697,7 +25854,10 @@ index e60e0ba..6fc2041 100644
 +            if (vulkanWindow)
 +            {
 +                const bool screenshot = IsKeyPressed(KEY_F12);
-+                look.capture = screenshot || gameMenu.WantsPicture(); // the window library's own screenshots know nothing of this picture
++                const bool cover = HostCover::WantsPicture();
++                if (cover)
++                    look.label = nullptr;
++                look.capture = screenshot || cover || gameMenu.WantsPicture(); // the window library's own screenshots know nothing of this picture
 +                const bool shown = GSVulkanWindow::Present(look);
 +                uint32_t shotWidth = 0u, shotHeight = 0u;
 +                if (std::vector<uint8_t> shot = GSVulkanWindow::Captured(shotWidth, shotHeight); !shot.empty())
@@ -25705,6 +25865,8 @@ index e60e0ba..6fc2041 100644
 +                    static int number = 0;
 +                    const Image picture{shot.data(), static_cast<int>(shotWidth), static_cast<int>(shotHeight), 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
 +                    static const bool withPointer = std::getenv("PS2X_HEADLESS") != nullptr;
++                    if (cover)
++                        HostCover::TakePicture(picture, dstRect);
 +                    if (screenshot && withPointer)
 +                        drawPointer(shot, shotWidth, shotHeight);
 +                    if (screenshot)
@@ -25814,7 +25976,7 @@ index e60e0ba..6fc2041 100644
  
          if (WindowShouldClose())
          {
-@@ -2585,6 +3107,7 @@ void PS2Runtime::run()
+@@ -2585,6 +3113,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);

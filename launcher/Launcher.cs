@@ -766,6 +766,7 @@ class MainForm : Form
     static Size Room = Screen.PrimaryScreen.WorkingArea.Size;
     float scale = 1, fit = 1;
     Bitmap picture, background;
+    string pictureFile;
 
     readonly string bin, exe;
     readonly Settings settings;
@@ -865,6 +866,14 @@ class MainForm : Form
             Release.Clean(Application.ExecutablePath);
             Shown += delegate { LookForUpdate(); };
         }
+        // The game may have taken a picture meanwhile.
+        Activated += delegate
+        {
+            if (Look.PictureFile(bin) == pictureFile)
+                return;
+            LoadPicture();
+            Invalidate(true);
+        };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             if (!working)
@@ -888,6 +897,7 @@ class MainForm : Form
             picture.Dispose();
             background.Dispose();
         }
+        pictureFile = Look.PictureFile(bin);
         picture = Look.Picture(bin);
         background = Look.Background(picture, ClientSize, new Rectangle((int)(Sheet.X * scale), (int)(Sheet.Y * scale), (int)(Sheet.Width * scale), (int)(Sheet.Height * scale)));
         BackgroundImage = background;
