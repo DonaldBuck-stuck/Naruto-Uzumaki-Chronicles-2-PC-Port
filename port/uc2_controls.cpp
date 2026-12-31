@@ -605,9 +605,11 @@ namespace
                 right = kWidth * 0.5f + (shape.right - kWidth * 0.5f) * kNarrower;
                 return true;
             }
-            // The pieces of one place stay together.
+            // The pieces of one place stay together. The dots of a road are drawn as one thing too, but each has its own
+            // place on the land.
+            constexpr uint32_t kRoad = 0x275730;
             const float middle = (shape.left + shape.right) * 0.5f;
-            if (thing.object != shape.object || std::fabs(middle - thing.middle) > 60.0f)
+            if (shape.function == kRoad || thing.object != shape.object || std::fabs(middle - thing.middle) > 60.0f)
                 thing = {shape.object, middle};
             left = thing.middle + (shape.left - thing.middle) * kNarrower;
             right = left + width * kNarrower;

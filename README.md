@@ -8,6 +8,8 @@ new runtime with a Vulkan renderer, smooth motion at the refresh rate of your mo
 > **No game data is included, and no code made from the game.** You need your own European disc (SLES-55090). The setup
 > reads it and creates everything on your PC. Please do not ask for the game or share builds of it.
 
+**[Watch the video on YouTube](https://www.youtube.com/watch?v=iDrt4cP7Jg4)**: the original graphics next to the port.
+
 ![The launcher](docs/images/launcher.png)
 
 ## What it does

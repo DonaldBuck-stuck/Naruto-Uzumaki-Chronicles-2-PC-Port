@@ -13167,10 +13167,10 @@ index 0000000..308e78d
 +#endif
 diff --git a/ps2xRuntime/src/lib/gs/gs_smooth.cpp b/ps2xRuntime/src/lib/gs/gs_smooth.cpp
 new file mode 100644
-index 0000000..9ade0db
+index 0000000..c5db173
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_smooth.cpp
-@@ -0,0 +1,6469 @@
+@@ -0,0 +1,6521 @@
 +#include "runtime/gs/gs_smooth.h"
 +#include "runtime/gs/gs_sharp.h"
 +#include "runtime/hitch_log.h"
@@ -16520,6 +16520,9 @@ index 0000000..9ade0db
 +        mine->settle();
 +    settled = true;
 +    lap(3);
++    std::vector<int32_t> inOrder(fresh.groups.size(), -1); // the piece at the same place in the order of drawing
++    for (size_t g = 0; g < fresh.groups.size(); ++g)
++        inOrder[g] = fresh.groups[g].partner;
 +    if (!noHomes)
 +    {
 +        std::erase_if(rows, [](const Row &row) { return row.choices.empty(); });
@@ -16631,7 +16634,7 @@ index 0000000..9ade0db
 +    uint32_t sinceSample = 0u;
 +    bool followers = false;
 +    // Each triangle finds the one that is nearest among those that look like it, all at the same time. When two want
-+    // the same one, the first gets it and the other looks again.
++    // the same one, one gets it and the other looks again.
 +    struct Found
 +    {
 +        uint32_t place; // in the list of the picture before
@@ -16639,7 +16642,7 @@ index 0000000..9ade0db
 +        bool still; // shows the same piece of texture, not the next tile
 +    };
 +    constexpr uint32_t kNone = Prepared::kNone;
-+    const auto nearestOf = [&](uint32_t i, const uint8_t *without)
++    const auto nearestOf = [&](uint32_t i, const uint8_t *without, float *distance = nullptr)
 +    {
 +        const uint64_t mine = freshLooks[i];
 +        uint32_t found = kNone;
@@ -16683,7 +16686,36 @@ index 0000000..9ade0db
 +                found = at->second;
 +            }
 +        }
++        if (distance)
++            *distance = best;
 +        return found;
++    };
++    // Leaves and water flow over what stands still, so it looks like another piece of its kind just then. What is
++    // painted the same and exactly where the camera says it was is still the same thing.
++    static const bool noStill = std::getenv("PS2X_SMOOTH_NO_STILL") != nullptr;
++    const auto stillOf = [&](uint32_t i)
++    {
++        const Group &group = fresh.groups[freshOwner[i]];
++        const int32_t partner = inOrder[freshOwner[i]];
++        const Tri &tri = tris[i];
++        if (noStill || partner < 0 || !group.world || !tri.textured || !tri.solid || !(tri.size >= 8.0f))
++            return kNone;
++        const Group &was = old.groups[static_cast<size_t>(partner)];
++        const uint32_t place = was.first + (i - group.first);
++        if (was.key != group.key || was.count != group.count)
++            return kNone;
++        const Corners &one = oldAt[place], &uv0 = earlierReady->uv[place], &uv1 = ready->uv[i];
++        for (uint32_t v = 0; v < 3u; ++v)
++        {
++            const double from[3] = {tri.x[v], tri.y[v], tri.z[v]};
++            double to[3] = {from[0], from[1], from[2]}, change;
++            if (guided && !camera.apply(from, to, change))
++                return kNone;
++            if (!(std::fabs(one[v * 2u] - to[0]) < 0.3 && std::fabs(one[v * 2u + 1u] - to[1]) < 0.3) ||
++                !(std::fabs(uv1[v * 2u] - uv0[v * 2u]) <= kLargestFlow && std::fabs(uv1[v * 2u + 1u] - uv0[v * 2u + 1u]) <= kLargestFlow))
++                return kNone;
++        }
++        return place;
 +    };
 +    const auto compared = [&](uint32_t i, uint32_t place) -> Found
 +    {
@@ -16692,12 +16724,32 @@ index 0000000..9ade0db
 +        return {place, dx, dy, std::hypot(dx, dy), !tris[i].textured || (std::fabs(is[0] - was[0]) < 0.002f && std::fabs(is[1] - was[1]) < 0.002f)};
 +    };
 +    GSReused<Found> founds(fresh.refs.size());
++    GSReused<float> distances(fresh.refs.size());
 +    inParts(fresh.refs.size(), [&](size_t i)
 +            {
-+                founds[i].place = nearestOf(static_cast<uint32_t>(i), nullptr);
++                founds[i].place = nearestOf(static_cast<uint32_t>(i), nullptr, &distances[i]);
++                if (founds[i].place == kNone || distances[i] > 0.3f)
++                    if (const uint32_t still = stillOf(static_cast<uint32_t>(i)); still != kNone)
++                    {
++                        founds[i].place = still;
++                        distances[i] = 0.0f;
++                    }
 +                if (founds[i].place != kNone)
 +                    founds[i] = compared(static_cast<uint32_t>(i), founds[i].place); }, 512u);
 +    GSReused<uint8_t> taken(old.refs.size(), uint8_t{0u});
++    // Drops and puffs come alone and all look the same: of those who want the same one it belongs to the nearest,
++    // whoever is drawn first. The triangles of a larger piece keep to their order.
++    GSReused<uint32_t> owners(old.refs.size(), kNone);
++    const auto alone = [&](uint32_t i) { return fresh.groups[freshOwner[i]].count < 3u; };
++    for (uint32_t i = 0; i < founds.size(); ++i)
++        if (const uint32_t place = founds[i].place; place != kNone)
++            if (uint32_t &owner = owners[place]; owner == kNone || !alone(i) || (alone(owner) && distances[i] < distances[owner]))
++                owner = i;
++    for (uint32_t place = 0; place < owners.size(); ++place)
++        if (owners[place] != kNone && !alone(owners[place]))
++            owners[place] = kNone;
++        else if (owners[place] != kNone)
++            taken[place] = 1u;
 +    for (Group &group : fresh.groups)
 +    {
 +        double sumX = 0.0, sumY = 0.0;
@@ -16708,7 +16760,7 @@ index 0000000..9ade0db
 +        for (uint32_t i = group.first; i < group.first + group.count; ++i)
 +        {
 +            Found &found = founds[i];
-+            if (found.place != kNone && taken[found.place] != 0u)
++            if (found.place != kNone && owners[found.place] != i && taken[found.place] != 0u)
 +            {
 +                found.place = nearestOf(i, taken.data());
 +                if (found.place != kNone)
