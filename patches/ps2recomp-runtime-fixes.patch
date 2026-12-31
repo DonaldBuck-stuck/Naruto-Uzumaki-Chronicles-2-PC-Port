@@ -1267,7 +1267,7 @@ index 06d1dc1..6eaad4f 100644
  
      std::vector<LoadedModule> m_loadedModules;
 diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
-index cfacd16..baff276 100644
+index cfacd16..c612539 100644
 --- a/ps2xRuntime/include/runtime/ee_scheduler.h
 +++ b/ps2xRuntime/include/runtime/ee_scheduler.h
 @@ -79,6 +79,14 @@ struct EeWaitState
@@ -1350,7 +1350,7 @@ index cfacd16..baff276 100644
  };
  
  struct EeEvent
-@@ -282,6 +320,14 @@ public:
+@@ -282,7 +320,17 @@ public:
      void run();
      void requestStop();
      void postEvent(EeEvent event);
@@ -1363,9 +1363,12 @@ index cfacd16..baff276 100644
 +    // Leaves out the time the game stood still.
 +    void skipHostTime(std::chrono::steady_clock::duration time);
      [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
++    // The last checkpoint told the guest functions to return to the scheduler, finished or not.
++    [[nodiscard]] bool isUnwinding() const noexcept { return m_unwinding; }
      // Advances EE time and runs the IOP up to it immediately.
      void accountCycles(uint32_t cycles) noexcept;
-@@ -364,6 +410,8 @@ public:
+     [[nodiscard]] bool isExecutingGuest() const noexcept;
+@@ -364,6 +412,8 @@ public:
  
      [[nodiscard]] EeKernelSnapshot snapshot() const;
      void publishSnapshot();
@@ -1374,7 +1377,7 @@ index cfacd16..baff276 100644
  
  private:
      struct ScheduledEvent
-@@ -374,6 +422,8 @@ private:
+@@ -374,6 +424,8 @@ private:
          uint64_t sequence = 0;
      };
  
@@ -1383,7 +1386,15 @@ index cfacd16..baff276 100644
      void assertExecutor() const;
      void advanceGuestCycles(uint32_t cycles) noexcept;
      void flushIopCycles() noexcept;
-@@ -450,6 +500,7 @@ private:
+@@ -440,6 +492,7 @@ private:
+     std::atomic<bool> m_guestExecuting{false};
+     std::atomic<bool> m_stopRequested{false};
+     std::atomic<bool> m_checkpointPending{false};
++    bool m_unwinding = false; // Executor thread only.
+     uint32_t m_debugPublishCountdown = 0u;
+ 
+     mutable std::mutex m_eventMutex;
+@@ -450,6 +503,7 @@ private:
      uint64_t m_eventSequence = 0;
      uint64_t m_invocationSequence = 0;
      uint64_t m_vsyncTick = 0;
@@ -1391,7 +1402,7 @@ index cfacd16..baff276 100644
      uint32_t m_vsyncFlagAddress = 0;
      uint32_t m_vsyncTickAddress = 0;
      uint32_t m_gsVSyncCallback = 0;
-@@ -461,4 +512,5 @@ private:
+@@ -461,4 +515,5 @@ private:
      mutable std::mutex m_snapshotMutex;
      EeKernelSnapshot m_snapshot;
      uint64_t m_snapshotSequence = 0;
@@ -3726,7 +3737,7 @@ index 0000000..522280f
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..9da23fb 100644
+index bb22474..b91f7dd 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -1,10 +1,16 @@
@@ -3943,6 +3954,43 @@ index bb22474..9da23fb 100644
      m_eventCv.notify_all();
  }
  
+@@ -372,19 +534,19 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+     if (m_checkpointPending.load(std::memory_order_acquire) ||
+         m_stopRequested.load(std::memory_order_acquire))
+     {
+-        return true;
++        return m_unwinding = true;
+     }
+ 
+     const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+     if (nextEventCycle != 0u && m_eeCycle >= nextEventCycle)
+     {
+         m_checkpointPending.store(true, std::memory_order_release);
+-        return true;
++        return m_unwinding = true;
+     }
+ 
+     if (m_eeCycle < m_sliceEndCycle)
+     {
+-        return false;
++        return m_unwinding = false;
+     }
+ 
+     const GuestThread *running = currentThread();
+@@ -392,11 +554,11 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+     {
+         m_rescheduleRequested = true;
+         m_timeSliceExpired = true;
+-        return true;
++        return m_unwinding = true;
+     }
+ 
+     renewTimeSlice();
+-    return false;
++    return m_unwinding = false;
+ }
+ 
+ void EeScheduler::accountCycles(uint32_t cycles) noexcept
 @@ -451,7 +613,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
@@ -28033,7 +28081,7 @@ index 8590f14..4a27e69 100644
 +    return g_drawPointer.load(std::memory_order_acquire);
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..c7720ca 100644
+index e60e0ba..4afafbb 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -1,4 +1,13 @@
@@ -28477,7 +28525,21 @@ index e60e0ba..c7720ca 100644
  bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
  {
      uint32_t slot = 0u;
-@@ -2109,6 +2316,12 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -1492,6 +1699,13 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+         return false;
+     }
+ 
++    // The function may have stopped halfway, at a call of itself or in a loop. Its address then looks like that of a
++    // function that never moved, or like the place to return to, but its stack frame is still there.
++    if (m_eeScheduler && m_eeScheduler->isUnwinding())
++    {
++        return false;
++    }
++
+     if (ctx->pc == entryPc)
+     {
+         ctx->pc = fallthroughPc;
+@@ -2109,6 +2323,12 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
      {
          return;
      }
@@ -28490,7 +28552,7 @@ index e60e0ba..c7720ca 100644
      if (base < m_asyncCallbackStackFloor)
      {
          std::cerr << "[runtime] stack range 0x" << std::hex << base << "-0x" << end
-@@ -2271,13 +2484,17 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+@@ -2271,13 +2491,17 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
      ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
      m_memory.writeIORegister(GIF_TADR, tadr);
      ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
@@ -28508,7 +28570,7 @@ index e60e0ba..c7720ca 100644
          drainCompletedDmacHandlers(rdram);
          return;
      }
-@@ -2468,7 +2685,12 @@ void PS2Runtime::run()
+@@ -2468,7 +2692,12 @@ void PS2Runtime::run()
      Texture2D frameTex = LoadTextureFromImage(blank);
      UnloadImage(blank);
  
@@ -28521,7 +28583,7 @@ index e60e0ba..c7720ca 100644
  
      // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
      // drawing on the game thread.
-@@ -2477,17 +2699,106 @@ void PS2Runtime::run()
+@@ -2477,17 +2706,106 @@ void PS2Runtime::run()
          if (!asyncSetting || asyncSetting[0] != '0')
          {
              auto backend = std::make_unique<GSCpuBackend>();
@@ -28628,7 +28690,7 @@ index e60e0ba..c7720ca 100644
              m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
              m_eeScheduler->run();
              uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
-@@ -2504,6 +2815,10 @@ void PS2Runtime::run()
+@@ -2504,6 +2822,10 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -28639,7 +28701,7 @@ index e60e0ba..c7720ca 100644
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
-@@ -2543,29 +2858,329 @@ void PS2Runtime::run()
+@@ -2543,29 +2865,329 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -28978,7 +29040,7 @@ index e60e0ba..c7720ca 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2577,6 +3192,7 @@ void PS2Runtime::run()
+@@ -2577,6 +3199,7 @@ void PS2Runtime::run()
      if (gameThread.joinable())
      {
          gameThread.join();
@@ -28986,7 +29048,7 @@ index e60e0ba..c7720ca 100644
      }
  
      if (m_debugUiInitialized && m_debugUiShutdownCallback)
-@@ -2585,6 +3201,7 @@ void PS2Runtime::run()
+@@ -2585,6 +3208,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
@@ -31396,6 +31458,61 @@ index 2167956..9c10760 100644
          });
  
          tc.Run("unaligned accesses throw", [](TestCase &t)
+diff --git a/ps2xTest/src/ps2_runtime_expansion_tests.cpp b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
+index e0e7b85..d70e9fd 100644
+--- a/ps2xTest/src/ps2_runtime_expansion_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
+@@ -157,6 +157,17 @@ namespace
+         }
+     }
+ 
++    // Calls itself: an event arrives before the inner call, which therefore only leaves its address for later.
++    void testGuestRecursiveHandler(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        setRegU32(*ctx, 29, ::getRegU32(ctx, 29) - 0x30u);
++        runtime->eeScheduler().postEvent(EeEvent{});
++        if (!runtime->dispatchGuestBranch(nullptr, ctx, 0x3800u, 0x3810u, 0x3818u, PS2Runtime::GuestBranchKind::DirectCall, "test-recursion"))
++            return;
++        setRegU32(*ctx, 29, ::getRegU32(ctx, 29) + 0x30u);
++        ctx->pc = 0x2008u;
++    }
++
+     void testGuestBranchTransferHandler(uint8_t *, R5900Context *ctx, PS2Runtime *)
+     {
+         if (ctx)
+@@ -429,6 +440,32 @@ void register_ps2_runtime_expansion_tests()
+                      "callee should still execute normally");
+         });
+ 
++        tc.Run("dispatchGuestBranch does not take an interrupted recursive call for a finished one", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++            runtime.registerFunction(0x3800u, &testGuestRecursiveHandler);
++
++            R5900Context ctx{};
++            ctx.pc = 0x2000u;
++            setRegU32(ctx, 29, 0x1000u);
++
++            const bool returnedToFallthrough = runtime.dispatchGuestBranch(
++                nullptr,
++                &ctx,
++                0x3800u,
++                0x2000u,
++                0x2008u,
++                PS2Runtime::GuestBranchKind::DirectCall,
++                "test-recursion");
++
++            t.IsFalse(returnedToFallthrough,
++                      "the caller must not go on while the function it called is unfinished");
++            t.Equals(ctx.pc, 0x3800u,
++                     "the scheduler must continue with the inner call");
++            t.Equals(::getRegU32(&ctx, 29), 0x0fd0u,
++                     "the frame of the unfinished function must still be on the stack");
++        });
++
+         tc.Run("dispatchGuestBranch jump returns to central dispatcher without nesting", [](TestCase &t)
+         {
+             PS2Runtime runtime;
 diff --git a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
 index 4261bfa..aa1cc31 100644
 --- a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
