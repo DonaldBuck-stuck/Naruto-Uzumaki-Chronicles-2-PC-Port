@@ -14,9 +14,11 @@ new runtime with a Vulkan renderer, smooth motion at the refresh rate of your mo
 
 - **Smooth motion.** The game computes 30 steps a second. The port matches the triangles of two steps and draws real pictures
   in between, up to your monitor's refresh rate. The speed of the game does not change.
+- **Full speed in big fights.** The game's own code, the shapes of the characters, the drawing and the in-between pictures each have their own processor thread, so many shadow clones no longer slow the game down.
 - **High resolution.** The PS2's graphics chip is reproduced in Vulkan compute shaders and drawn at up to your monitor's resolution.
 - **16:9.** The camera shows more at the sides. The original 4:3 is still there.
 - **DLSS and FSR** (optional) for graphics cards that cannot keep up, and **frame generation** (FSR on any card, DLSS on GeForce RTX 40 and newer).
+- **Sharp textures** (optional): set Textures to High in the launcher and Real-ESRGAN (45 MB download) makes versions of the game's textures four times as large each way. The game uses the ones that are done by itself. New ones are made by the launcher after you play, or during the game if your PC has a second, unused graphics chip. They stay on your PC.
 - **Mouse and keyboard, or a gamepad**, with remapping. The mouse turns the camera directly and works in every menu and on the world map. Running follows the analog stick and the camera smoothly.
 - **Two players**, each with their own gamepad and buttons: in duels, and with "2P JOIN!" in the story. Either of them can have the keyboard and mouse.
 - **The right buttons on the screen.** The game shows keys while you use the keyboard and mouse, and a gamepad's buttons as soon as you touch it.
@@ -36,11 +38,11 @@ Playable, and still in development.
 | Not played yet | the rest of the story and the later missions |
 | Game version | European disc only. It has English, French, German, Italian and Spanish text, and English or Japanese voices |
 | System | 64-bit Windows, a graphics card with Vulkan |
-| Tested on | Windows 11, Ryzen 5 9600X, GeForce RTX 4070 SUPER: about 160–180 fps at 2560×1440 with DLSS<br>GeForce RTX 2060: around 100 fps |
+| Tested on | Windows 11, Ryzen 5 9600X, GeForce RTX 4070 SUPER: about 160–180 fps at 2560×1440 with DLSS and frame generation, 125 and more with many shadow clones<br>GeForce RTX 2060: around 100 fps |
 
 Known problems:
 
-- With about ten shadow clones the game can slow down a little while other programs keep the processor busy.
+- With a crowd of shadow clones the fps drop, although the speed of the game itself stays the same on the PC it is tested on.
 - With the Japanese voices the movement of the lips is worked out from the sound, so it is only approximate.
 - Something very large right at the camera, such as a big boss, can tear for a moment in the in-between pictures.
 - Scenes with dialogue run at 30 fps on purpose, because in-between pictures tore there. This can be switched off.
@@ -115,6 +117,7 @@ More in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
   processor ahead of time pays off, and helped as an example.
 - [raylib](https://www.raylib.com/), [Dear ImGui](https://github.com/ocornut/imgui) and [FFmpeg](https://ffmpeg.org/).
 - AMD FidelityFX Super Resolution, and NVIDIA DLSS with Streamline.
+- [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) for the sharp textures, downloaded from its own page.
 
 ## Licence
 

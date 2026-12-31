@@ -10,6 +10,7 @@
 #include "runtime/ps2_pad.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -619,7 +620,7 @@ namespace
     namespace hub
     {
         constexpr uint32_t kDraw = 0x1A8990;
-        int shown = 0; // for so many pictures from now on
+        std::atomic<int> shown{0}; // for so many pictures from now on; the graphics part looks at it from its own thread
         PS2Runtime::RecompiledFunction draw = nullptr;
 
         bool place(const GSMarks::Shape &shape, float &left, float &right)
@@ -750,7 +751,7 @@ namespace
                 }
             }
             setWord(rdram, kNodesUsed, used);
-            hub::shown = std::max(hub::shown - 1, 0);
+            hub::shown = std::max(hub::shown.load() - 1, 0);
             static const bool wide = HostSettings::Bool("widescreen", true);
             if (wide)
                 GSMarks::useLayout(place, 3);

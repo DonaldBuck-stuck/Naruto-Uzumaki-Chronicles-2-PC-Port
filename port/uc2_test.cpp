@@ -4,7 +4,9 @@
 #include "ps2_runtime_macros.h"
 #include "runtime/host_test.h"
 
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <vector>
 
@@ -41,6 +43,31 @@ namespace
         WRITE16(kNextPlace + 12u, 0u);
     }
 
+    std::vector<HostTest::Place> tour;
+
+    // PS2X_TEST_TOUR=<seconds>[:<first>]: goes through all scenes by itself, so long in each.
+    void goOn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t stage)
+    {
+        using Clock = std::chrono::steady_clock;
+        static const char *const wish = std::getenv("PS2X_TEST_TOUR");
+        if (!wish || stage == 0u)
+            return;
+        static char *rest = nullptr;
+        static const long seconds = std::strtol(wish, &rest, 10);
+        static size_t next = *rest == ':' ? std::strtoul(rest + 1, nullptr, 10) : 0u;
+        static Clock::time_point since = Clock::now();
+        if (Clock::now() - since < std::chrono::seconds(seconds))
+            return;
+        since = Clock::now();
+        if (next < tour.size())
+        {
+            std::cerr << "[test] tour " << next << " of " << tour.size() << std::endl;
+            go(rdram, ctx, runtime, stage, tour[next++]);
+        }
+        else
+            std::cerr << "[test] tour done" << std::endl;
+    }
+
     void onReadPads(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t stage = READ32(kStage);
@@ -48,6 +75,7 @@ namespace
             WRITE32(kMoney, static_cast<uint32_t>(money));
         if (HostTest::Place place; stage != 0u && HostTest::TakeJump(place))
             go(rdram, ctx, runtime, stage, place);
+        goOn(rdram, ctx, runtime, stage);
         HostTest::Now({static_cast<int>(READ32(kPlace)), static_cast<int>(READ32(kPlace + 4u))}, static_cast<int>(READ32(kMoney)), stage != 0u);
         readPads(rdram, ctx, runtime);
     }
@@ -60,6 +88,9 @@ namespace
         for (const auto &[chapter, scenes] : kChapters)
             for (int scene = 1; scene <= scenes; ++scene)
                 places.push_back({chapter, scene});
+        for (const HostTest::Place &place : places)
+            if (place.chapter != 1 && !(place.chapter == 2 && place.scene == 11)) // from there it does not go on
+                tour.push_back(place);
         HostTest::Offer(std::move(places));
         readPads = runtime.lookupFunction(kReadPads);
         (void)runtime.replaceFunction(kReadPads, onReadPads);

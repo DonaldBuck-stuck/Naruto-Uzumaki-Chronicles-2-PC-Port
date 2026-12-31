@@ -871,10 +871,11 @@ class MainForm : Form
         if (!offscreen)
         {
             Release.Clean(Application.ExecutablePath);
-            Shown += delegate { LookForUpdate(); };
+            Shown += delegate { LookForUpdate(); MakeTextures(); };
         }
         // The game may have taken a picture meanwhile.
         Activated += delegate { RenewPicture(); };
+        FormClosed += delegate { StopTextures(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             if (!working)
@@ -1539,8 +1540,49 @@ class MainForm : Form
             Close();
     }
 
+    volatile bool stopTextures;
+    Thread texturesThread;
+
+    // What the game has shown for the first time is made larger while the launcher is open and no game runs.
+    void MakeTextures()
+    {
+        if (Installing || working || texturesThread != null || settings.Int("sharp_textures", 0) == 0)
+            return;
+        string game = GameFolder();
+        stopTextures = false;
+        texturesThread = new Thread(delegate()
+        {
+            try
+            {
+                Sharpener.Make(bin, game, delegate(int done, int all)
+                {
+                    if (all > 0 && IsHandleCreated)
+                        BeginInvoke((Action)delegate { if (!working) work.Text = done == all ? Lang.T("textures.done") : Lang.T("textures.making", done, all); });
+                }, delegate { return stopTextures; });
+            }
+            catch (IOException) { } // next time
+            catch (UnauthorizedAccessException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { } // the window has closed
+        });
+        texturesThread.IsBackground = true;
+        texturesThread.Start();
+    }
+
+    // Returns when nothing of it runs any more: the graphics card belongs to the game.
+    void StopTextures()
+    {
+        stopTextures = true;
+        if (texturesThread != null)
+            texturesThread.Join(5000);
+        texturesThread = null;
+        if (!working)
+            work.Text = "";
+    }
+
     void Play()
     {
+        StopTextures();
         string log = Path.Combine(bin, "log.txt");
         ProcessStartInfo info = new ProcessStartInfo(exe, "\"" + Path.Combine(GameFolder(), Disc.Elf) + "\"")
         {
@@ -1577,6 +1619,7 @@ class MainForm : Form
                     Pad.Reseat(settings.Get("player1_pad") ?? "");
                     LoadAll();
                     padTimer.Start();
+                    MakeTextures();
                     if (code != 0)
                         Tell(Lang.T("error.crash", log));
                 });
@@ -1610,12 +1653,83 @@ class MainForm : Form
             new Choice("Full HD", "3"), new Choice("1440p", "4"), new Choice("4K", "5"), new Choice("4K+", "6") };
     }
 
+    bool gettingSharpener;
+
+    // Low: as the game has them. High: larger ones; the first time that has to download the program that makes them.
+    void AddTextures(Panel page, int x, int y)
+    {
+        page.Controls.Add(MakeLabel(Lang.T("textures"), x, y + 3, 100, Fore));
+        PaperChoice box = MakeChoice(x + 110, y, 290);
+        page.Controls.Add(box);
+        Action<int> show = delegate(int chosen)
+        {
+            bool was = loading;
+            loading = true;
+            box.Items.Clear();
+            box.Items.Add(new Choice(Lang.T("textures.low"), "0"));
+            box.Items.Add(new Choice(Lang.T(Sharpener.There(bin) ? "textures.high" : "textures.get"), "1"));
+            box.SelectedIndex = chosen;
+            loading = was;
+        };
+        loaders.Add(delegate
+        {
+            if (!gettingSharpener)
+                show(settings.Int("sharp_textures", 0) != 0 && Sharpener.There(bin) ? 1 : 0);
+        });
+        box.SelectedIndexChanged += delegate
+        {
+            if (loading || gettingSharpener)
+                return;
+            if (box.SelectedIndex == 0 || Sharpener.There(bin))
+            {
+                Store("sharp_textures", box.SelectedIndex.ToString());
+                return;
+            }
+            gettingSharpener = true;
+            box.Enabled = false;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Exception wrong = null;
+                int shown = -1;
+                try
+                {
+                    Sharpener.Get(bin, delegate(int at)
+                    {
+                        if (at / 10 == shown || !IsHandleCreated)
+                            return;
+                        shown = at / 10;
+                        int percent = shown;
+                        BeginInvoke((Action)delegate
+                        {
+                            box.Items[1] = new Choice(Lang.T("textures.getting", percent), "1");
+                            box.Invalidate();
+                        });
+                    });
+                }
+                catch (Exception e) { wrong = e; }
+                if (!IsHandleCreated)
+                    return;
+                BeginInvoke((Action)delegate
+                {
+                    gettingSharpener = false;
+                    box.Enabled = true;
+                    show(wrong == null ? 1 : 0);
+                    if (wrong == null)
+                        Store("sharp_textures", "1");
+                    else
+                        Tell(Lang.T("textures.failed", wrong.Message));
+                });
+            });
+        };
+    }
+
     void BuildPicturePage(Panel page)
     {
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         AddCheck(page, 28, 20, Lang.T("picture.fullscreen"), "fullscreen", false);
         AddCheck(page, 460, 20, Lang.T("picture.fps"), "show_fps", false);
         AddCheck(page, 28, 54, Lang.T("picture.cutscenes"), "cutscenes_30fps", true);
+        AddTextures(page, 460, 53);
         AddChoice(page, 100, Lang.T("shape"), new[] {
             new Choice(Lang.T("shape.wide"), "wide"), new Choice(Lang.T("shape.original"), "original"), new Choice(Lang.T("shape.stretch"), "stretch") },
             delegate { return settings.Int("widescreen", 1) != 0 ? "wide" : settings.Int("stretch", 0) != 0 ? "stretch" : "original"; },

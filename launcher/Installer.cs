@@ -231,31 +231,37 @@ class Release
         return null;
     }
 
+    // Progress is out of 1000. What was not finished or is not what it should be fails.
+    public static void Fetch(string url, string hash, string file, Action<int> progress)
+    {
+        using (WebClient client = Client())
+        using (Stream from = client.OpenRead(url))
+        using (FileStream to = new FileStream(file, FileMode.Create, FileAccess.Write))
+        {
+            long total, done = 0;
+            long.TryParse(client.ResponseHeaders[HttpResponseHeader.ContentLength], out total);
+            byte[] buffer = new byte[1 << 16];
+            for (int got = from.Read(buffer, 0, buffer.Length); got > 0; got = from.Read(buffer, 0, buffer.Length))
+            {
+                to.Write(buffer, 0, got);
+                done += got;
+                if (total > 0)
+                    progress((int)(done * 1000 / total));
+            }
+        }
+        using (FileStream read = File.OpenRead(file))
+        using (SHA256 sha = SHA256.Create())
+            if (!BitConverter.ToString(sha.ComputeHash(read)).Replace("-", "").Equals(hash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("SHA-256");
+    }
+
     // Swaps the running program for the new one; the caller then starts it. The old one stays as .old until the next start.
     public void Install(string program, Action<int> progress)
     {
         string fresh = program + ".new", old = program + ".old";
         try
         {
-            using (WebClient client = Client())
-            using (Stream from = client.OpenRead(Url))
-            using (FileStream to = new FileStream(fresh, FileMode.Create, FileAccess.Write))
-            {
-                long total, done = 0;
-                long.TryParse(client.ResponseHeaders[HttpResponseHeader.ContentLength], out total);
-                byte[] buffer = new byte[1 << 16];
-                for (int got = from.Read(buffer, 0, buffer.Length); got > 0; got = from.Read(buffer, 0, buffer.Length))
-                {
-                    to.Write(buffer, 0, got);
-                    done += got;
-                    if (total > 0)
-                        progress((int)(done * 1000 / total));
-                }
-            }
-            using (FileStream file = File.OpenRead(fresh))
-            using (SHA256 sha = SHA256.Create())
-                if (!BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").Equals(Hash, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("SHA-256");
+            Fetch(Url, Hash, fresh, progress);
             File.Delete(old);
             File.Move(program, old);
             try { File.Move(fresh, program); }
@@ -274,5 +280,111 @@ class Release
             try { File.Delete(old); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+    }
+}
+
+// Real-ESRGAN, which enlarges the game's textures. It comes from its makers' page when the player wants it.
+static class Sharpener
+{
+    const string Url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
+    const string Hash = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d";
+    static readonly string[] Parts = { "realesrgan-ncnn-vulkan.exe", "vcomp140.dll", "README_windows.md", "models/realesrgan-x4plus.bin", "models/realesrgan-x4plus.param" };
+
+    public static bool There(string bin) { return File.Exists(Path.Combine(bin, "realesrgan", Parts[0])); }
+
+    public static void Get(string bin, Action<int> progress)
+    {
+        string folder = Path.Combine(bin, "realesrgan"), part = folder + ".part", zip = folder + ".zip";
+        try
+        {
+            Release.Fetch(Url, Hash, zip, progress);
+            Unpack(zip, part);
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+            Directory.Move(part, folder); // a folder that exists is complete
+        }
+        finally
+        {
+            File.Delete(zip);
+        }
+    }
+
+    // Makes the larger pictures of what the game has left in <game>\textures\in. The game does so too, but only on a second,
+    // small graphics card: here there is time. progress: how many are done, and of how many.
+    public static void Make(string bin, string game, Action<int, int> progress, Func<bool> stop)
+    {
+        string folder = Path.Combine(game, "textures"), from = Path.Combine(folder, "in"), now = Path.Combine(folder, "now"), made = Path.Combine(folder, "new"), to = Path.Combine(folder, "out");
+        if (!There(bin) || !Directory.Exists(from))
+            return;
+        foreach (string each in new[] { now, made, to })
+            Directory.CreateDirectory(each);
+        Return(now, from);
+        string[] all = Directory.GetFiles(from, "*.png");
+        for (int at = 0; at < all.Length && !stop(); at += 16)
+        {
+            progress(at, all.Length);
+            string[] some = all.Skip(at).Take(16).ToArray();
+            foreach (string file in some)
+                File.Move(file, Path.Combine(now, Path.GetFileName(file)));
+            ProcessStartInfo info = new ProcessStartInfo(Path.Combine(bin, "realesrgan", Parts[0]),
+                "-i \"" + now + "\" -o \"" + made + "\" -m \"" + Path.Combine(bin, "realesrgan", "models") + "\" -n realesrgan-x4plus -f png -t 100 -j 1:1:1") { UseShellExecute = false, CreateNoWindow = true };
+            bool whole;
+            using (Process program = Process.Start(info))
+            {
+                try { program.PriorityClass = ProcessPriorityClass.BelowNormal; }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
+                while (!program.WaitForExit(100))
+                    if (stop())
+                    {
+                        try { program.Kill(); }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
+                        program.WaitForExit();
+                        break;
+                    }
+                whole = program.ExitCode == 0;
+            }
+            int done = 0;
+            foreach (string file in some)
+            {
+                string name = Path.GetFileName(file), result = Path.Combine(made, name), old = Path.Combine(now, name);
+                if (!whole || !File.Exists(result))
+                    continue;
+                File.Delete(Path.Combine(to, name));
+                File.Move(result, Path.Combine(to, name));
+                File.Delete(old);
+                ++done;
+            }
+            Return(now, from);
+            if (done == 0)
+                return; // this graphics card cannot do it
+        }
+        progress(all.Length, all.Length);
+    }
+
+    static void Return(string now, string from)
+    {
+        foreach (string file in Directory.GetFiles(now))
+        {
+            string back = Path.Combine(from, Path.GetFileName(file));
+            File.Delete(back);
+            File.Move(file, back);
+        }
+    }
+
+    static void Unpack(string zip, string part)
+    {
+        if (Directory.Exists(part))
+            Directory.Delete(part, true);
+        Directory.CreateDirectory(Path.Combine(part, "models"));
+        using (ZipArchive archive = ZipFile.OpenRead(zip))
+            foreach (string name in Parts)
+            {
+                ZipArchiveEntry entry = archive.GetEntry(name);
+                if (entry == null)
+                    throw new InvalidDataException(name);
+                entry.ExtractToFile(Path.Combine(part, name.Replace('/', '\\')), true);
+            }
     }
 }

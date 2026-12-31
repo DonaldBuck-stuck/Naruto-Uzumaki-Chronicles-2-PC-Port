@@ -7,7 +7,8 @@ that does the same with the same memory. `config/SLES_550.90.functions.csv` says
 the settings and a few small changes, such as skipping dialogue with one button.
 
 The geometry processor (VU1) ran a program of its own. `tools/vu1gen` translates it ahead of time as well, including the timing that the
-program relies on.
+program relies on. Like on the console it works beside the main processor, on a thread of its own: `handOverTransfers` in `ps2_memory.cpp`
+gives it copies of the data, and `settleGeometry` waits for it before the game looks at anything it works on.
 
 ## The runtime
 
